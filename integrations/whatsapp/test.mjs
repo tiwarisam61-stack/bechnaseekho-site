@@ -14,7 +14,7 @@ const headers = ['Name', 'Mobile Number', 'First Message Date', 'Last Message Da
   'Lead Source', 'Assigned Recruiter', 'Status'];
 const rows = [headers];
 let locked = false;
-const storedText = ({ text }) => {
+const storedText = text => {
   if (text.startsWith("'")) return text.slice(1);
   return text.startsWith('+') ? '=' + text : text;
 };
@@ -25,15 +25,12 @@ const sheet = {
     const range = {
       getValues: () => rows.slice(row - 1, row - 1 + height).map(r => r.slice(col - 1, col - 1 + width)),
       setNumberFormat() { return range; },
-      setRichTextValue(value) { range.setValues([[storedText(value)]]); },
-      setRichTextValues(values) {
-        range.setValues(values.map(valuesRow => valuesRow.map(storedText)));
-      },
+      setValue(value) { range.setValues([[value]]); },
       setValues(values) {
         assert(locked);
         for (const [offset, valuesRow] of values.entries()) {
           const dest = rows[row - 1 + offset] ??= [];
-          dest.splice(col - 1, width, ...valuesRow);
+          dest.splice(col - 1, width, ...valuesRow.map(storedText));
         }
       },
     };
@@ -50,7 +47,6 @@ const apps = vm.createContext({
   SpreadsheetApp: {
     openById: () => ({ getSheetByName: () => sheet }),
     flush: () => assert(locked),
-    newRichTextValue: () => ({ setText: text => ({ build: () => ({ text }) }) }),
   },
 });
 vm.runInContext(readFileSync(new URL('./Code.gs', import.meta.url), 'utf8'), apps);
