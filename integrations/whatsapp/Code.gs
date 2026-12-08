@@ -41,6 +41,10 @@ function validLead(lead) {
     typeof lead.time === 'string' && Number.isFinite(Date.parse(lead.time));
 }
 
+function literalText(value) {
+  return SpreadsheetApp.newRichTextValue().setText(value).build();
+}
+
 function upsertLeads(sheet, leads) {
   const lastRow = sheet.getLastRow();
   const rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 4).getValues() : [];
@@ -57,8 +61,8 @@ function upsertLeads(sheet, leads) {
       contacts.set(mobile, { index: nextRow++, row: ['', '+' + mobile, time, time] });
     }
     const { row } = contacts.get(mobile);
-    // Apps Script interprets values starting with "=" as formulas.
-    if (!row[0] && name) row[0] = /^[=+\-@]/.test(name) ? "'" + name : name;
+    if (!row[0] && name) row[0] = name;
+    row[1] = '+' + mobile;
     if (!Number.isFinite(Date.parse(row[2])) || Date.parse(time) < Date.parse(row[2])) row[2] = time;
     if (!Number.isFinite(Date.parse(row[3])) || Date.parse(time) > Date.parse(row[3])) row[3] = time;
   }
@@ -69,7 +73,10 @@ function upsertLeads(sheet, leads) {
       added.push([...row, 'WhatsApp', '', 'New']);
       continue;
     }
-    if (row[0] !== previous[0]) sheet.getRange(index, 1).setValue(row[0]);
+    if (row[0] !== previous[0]) sheet.getRange(index, 1).setRichTextValue(literalText(row[0]));
+    if (row[1] !== previous[1]) {
+      sheet.getRange(index, 2).setNumberFormat('@').setRichTextValue(literalText(row[1]));
+    }
     if (row[2] !== previous[2] || row[3] !== previous[3]) {
       sheet.getRange(index, 3, 1, 2).setValues([[row[2], row[3]]]);
     }
@@ -78,6 +85,8 @@ function upsertLeads(sheet, leads) {
     const endRow = lastRow + added.length;
     if (endRow > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), endRow - sheet.getMaxRows());
     sheet.getRange(lastRow + 1, 2, added.length, 1).setNumberFormat('@');
-    sheet.getRange(lastRow + 1, 1, added.length, 7).setValues(added);
+    sheet.getRange(lastRow + 1, 1, added.length, 7).setRichTextValues(
+      added.map(row => row.map(literalText)),
+    );
   }
 }
