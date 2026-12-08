@@ -42,7 +42,9 @@ function validLead(lead) {
 }
 
 function literalText(value) {
-  return SpreadsheetApp.newRichTextValue().setText(value).build();
+  // Sheets can interpret leading + or = even when a rich-text value is supplied.
+  const text = /^['=+\-@]/.test(value) ? "'" + value : value;
+  return SpreadsheetApp.newRichTextValue().setText(text).build();
 }
 
 function upsertLeads(sheet, leads) {
@@ -50,7 +52,8 @@ function upsertLeads(sheet, leads) {
   const rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 4).getValues() : [];
   const contacts = new Map();
   for (const [i, row] of rows.entries()) {
-    const number = String(row[1]).replace(/[+\s()-]/g, '');
+    // Earlier writes could store an international number with a literal "=+" prefix.
+    const number = String(row[1]).trim().replace(/^'?(?:=\s*)?\+/, '').replace(/[\s()-]/g, '');
     if (!number) continue;
     if (contacts.has(number)) throw new Error('Duplicate mobile in destination');
     contacts.set(number, { index: i + 2, row, previous: row.slice() });
