@@ -14,6 +14,10 @@ const headers = ['Name', 'Mobile Number', 'First Message Date', 'Last Message Da
   'Lead Source', 'Assigned Recruiter', 'Status'];
 const rows = [headers];
 let locked = false;
+const storedText = ({ text }) => {
+  if (text.startsWith("'")) return text.slice(1);
+  return text.startsWith('+') ? '=' + text : text;
+};
 const sheet = {
   getLastRow: () => rows.length,
   getMaxRows: () => 100,
@@ -21,9 +25,9 @@ const sheet = {
     const range = {
       getValues: () => rows.slice(row - 1, row - 1 + height).map(r => r.slice(col - 1, col - 1 + width)),
       setNumberFormat() { return range; },
-      setRichTextValue(value) { range.setValues([[value.text]]); },
+      setRichTextValue(value) { range.setValues([[storedText(value)]]); },
       setRichTextValues(values) {
-        range.setValues(values.map(valuesRow => valuesRow.map(value => value.text)));
+        range.setValues(values.map(valuesRow => valuesRow.map(storedText)));
       },
       setValues(values) {
         assert(locked);
@@ -80,7 +84,7 @@ assert.deepEqual(rows[1], ['=1+1', '+' + mobile, new Date(1000).toISOString(),
   new Date(3000).toISOString(), 'WhatsApp', '', 'New']);
 rows[1][5] = 'Recruiter';
 rows[1][6] = 'Contacted';
-rows[1][1] = mobile;
+rows[1][1] = '=+' + mobile;
 globalThis.fetch = async () => new Response('{"ok":false}');
 assert.equal((await post(4)).status, 503);
 globalThis.fetch = sheetsFetch;
