@@ -42,9 +42,8 @@ function validLead(lead) {
 }
 
 function literalText(value) {
-  // Sheets can interpret leading + or = even when a rich-text value is supplied.
-  const text = /^['=+\-@]/.test(value) ? "'" + value : value;
-  return SpreadsheetApp.newRichTextValue().setText(text).build();
+  // A leading apostrophe keeps a phone or formula-like name as literal cell text.
+  return /^['=+\-@]/.test(value) ? "'" + value : value;
 }
 
 function upsertLeads(sheet, leads) {
@@ -76,9 +75,9 @@ function upsertLeads(sheet, leads) {
       added.push([...row, 'WhatsApp', '', 'New']);
       continue;
     }
-    if (row[0] !== previous[0]) sheet.getRange(index, 1).setRichTextValue(literalText(row[0]));
+    if (row[0] !== previous[0]) sheet.getRange(index, 1).setValue(literalText(row[0]));
     if (row[1] !== previous[1]) {
-      sheet.getRange(index, 2).setNumberFormat('@').setRichTextValue(literalText(row[1]));
+      sheet.getRange(index, 2).setNumberFormat('@').setValue(literalText(row[1]));
     }
     if (row[2] !== previous[2] || row[3] !== previous[3]) {
       sheet.getRange(index, 3, 1, 2).setValues([[row[2], row[3]]]);
@@ -88,7 +87,7 @@ function upsertLeads(sheet, leads) {
     const endRow = lastRow + added.length;
     if (endRow > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), endRow - sheet.getMaxRows());
     sheet.getRange(lastRow + 1, 2, added.length, 1).setNumberFormat('@');
-    sheet.getRange(lastRow + 1, 1, added.length, 7).setRichTextValues(
+    sheet.getRange(lastRow + 1, 1, added.length, 7).setValues(
       added.map(row => row.map(literalText)),
     );
   }
