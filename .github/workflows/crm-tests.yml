@@ -1,0 +1,44 @@
+name: CRM tests
+
+# Runs the CareerSync CRM regression suite against an in-memory
+# PGlite database with synthetic data. No secrets, no staging or
+# production services are used.
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crm-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            scripts/crm-preview/package-lock.json
+
+      - name: Install app dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install test database (PGlite)
+        working-directory: scripts/crm-preview
+        run: npm ci --no-audit --no-fund
+
+      - name: Run regression suite
+        run: node --test tests/*.test.mjs
