@@ -780,8 +780,8 @@ function formatDashboardBytes(value: number) {
     return `${Math.round(size)} ${units[unitIndex]}`;
 }
 
-function RolePill({ label, tone }: { label: string; tone: "blue" | "emerald" | "cyan"; }) {
-    const cls = tone === "emerald" ? "bg-emerald-50 text-emerald-700 ring-emerald-100" : tone === "cyan" ? "bg-cyan-50 text-cyan-700 ring-cyan-100" : "bg-blue-50 text-blue-700 ring-blue-100";
+function RolePill({ label, tone }: { label: string; tone: "blue" | "emerald" | "cyan" | "amber"; }) {
+    const cls = tone === "amber" ? "bg-amber-50 text-amber-700 ring-amber-100" : tone === "emerald" ? "bg-emerald-50 text-emerald-700 ring-emerald-100" : tone === "cyan" ? "bg-cyan-50 text-cyan-700 ring-cyan-100" : "bg-blue-50 text-blue-700 ring-blue-100";
     return <span className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${cls}`}>{label}</span>;
 }
 

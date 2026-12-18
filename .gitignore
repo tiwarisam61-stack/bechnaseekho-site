@@ -7,3 +7,14 @@ dist/
 .netlify/
 .DS_Store
 *.log
+
+# Android dialer: local SDK path, IDE and build output
+android-dialer/local.properties
+android-dialer/.gradle/
+android-dialer/.idea/
+android-dialer/build/
+android-dialer/app/build/
+android-dialer/app/google-services.json
+*.apk
+*.jks
+*.keystore

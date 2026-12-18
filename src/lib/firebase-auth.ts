@@ -1,3 +1,4 @@
+import { selectFirebaseSettings } from "@/lib/firebase-settings";
 import type { SignupRole } from "@/lib/auth-helpers";
 
 type FirebaseUser = {
@@ -8,20 +9,23 @@ type FirebaseUser = {
   getIdToken: () => Promise<string>;
 };
 
-type FirebaseAuth = unknown;
+type FirebaseAuth = { currentUser: FirebaseUser | null };
 
 type FirebaseAuthModule = {
   getAuth: (app: unknown) => FirebaseAuth;
+  EmailAuthProvider: { credential: (email: string, password: string) => unknown };
   GoogleAuthProvider: new () => unknown;
   browserLocalPersistence: unknown;
   createUserWithEmailAndPassword: (auth: FirebaseAuth, email: string, password: string) => Promise<{ user: FirebaseUser }>;
   onAuthStateChanged: (auth: FirebaseAuth, callback: (user: FirebaseUser | null) => void) => () => void;
+  reauthenticateWithCredential: (user: FirebaseUser, credential: unknown) => Promise<unknown>;
   sendPasswordResetEmail: (auth: FirebaseAuth, email: string) => Promise<void>;
   setPersistence: (auth: FirebaseAuth, persistence: unknown) => Promise<void>;
   signInWithEmailAndPassword: (auth: FirebaseAuth, email: string, password: string) => Promise<{ user: FirebaseUser }>;
   signInWithPopup: (auth: FirebaseAuth, provider: unknown) => Promise<{ user: FirebaseUser }>;
   signOut: (auth: FirebaseAuth) => Promise<void>;
   updateProfile: (user: FirebaseUser, profile: { displayName?: string | null }) => Promise<void>;
+  updatePassword: (user: FirebaseUser, password: string) => Promise<void>;
 };
 
 type FirebaseAppModule = {
@@ -103,7 +107,10 @@ async function loadFirebaseAuth() {
       import(/* @vite-ignore */ FIREBASE_APP_URL) as Promise<FirebaseAppModule>,
       import(/* @vite-ignore */ FIREBASE_AUTH_URL) as Promise<FirebaseAuthModule>,
     ]).then(async ([appModule, authModule]) => {
-      const app = appModule.getApps().length ? appModule.getApps()[0] : appModule.initializeApp(FIREBASE_CONFIG);
+      const settings = selectFirebaseSettings(FIREBASE_CONFIG);
+      const app = settings === FIREBASE_CONFIG
+        ? (appModule.getApps()[0] ?? appModule.initializeApp(settings))
+        : appModule.initializeApp(settings);
       const auth = authModule.getAuth(app);
       await authModule.setPersistence(auth, authModule.browserLocalPersistence);
       return { auth, module: authModule };
@@ -142,7 +149,10 @@ export async function getFirebaseSession() {
   return new Promise<{ data: { session: FirebaseAuthSession | null }; error: Error | null }>((resolve) => {
     const unsubscribe = module.onAuthStateChanged(auth, (user) => {
       unsubscribe();
-      void toFirebaseSession(user).then((session) => resolve({ data: { session }, error: null }));
+      void toFirebaseSession(user).then(
+        (session) => resolve({ data: { session }, error: null }),
+        (error: unknown) => resolve({ data: { session: null }, error: error instanceof Error ? error : new Error("Authentication unavailable.") }),
+      );
     });
   });
 }
@@ -157,6 +167,22 @@ export async function firebaseSignInWithPassword(input: { email: string; passwor
   } catch (error) {
     return { data: { user: null, session: null }, error: error as Error };
   }
+}
+
+export async function firebaseSignInForCrm(email: string, password: string) {
+  const { auth, module } = await loadFirebaseAuth();
+  await module.signInWithEmailAndPassword(auth, email, password);
+}
+
+export async function firebaseChangeCrmPassword(currentPassword: string, newPassword: string) {
+  const { auth, module } = await loadFirebaseAuth();
+  const user = auth.currentUser;
+  if (!user?.email) throw new Error("Sign in with your employee email to change your password.");
+  const credential = module.EmailAuthProvider.credential(user.email, currentPassword);
+  await module.reauthenticateWithCredential(user, credential);
+  if (auth.currentUser?.uid !== user.uid) throw new Error("Your session changed. Sign in and try again.");
+  await module.updatePassword(user, newPassword);
+  return firebaseSignOut();
 }
 
 export async function firebaseSignUpWithPassword(input: { email: string; password: string; data?: Record<string, unknown> }) {
@@ -213,11 +239,19 @@ export async function firebaseSignOut() {
 }
 
 export function onFirebaseAuthStateChange(callback: (event: string, session: FirebaseAuthSession | null) => void) {
-  let unsubscribe = () => undefined;
+  let unsubscribe: (() => void) | undefined;
+  let canceled = false;
+  const report = (event: string, session: FirebaseAuthSession | null) => {
+    if (!canceled) callback(event, session);
+  };
   void loadFirebaseAuth().then(({ auth, module }) => {
+    if (canceled) return;
     unsubscribe = module.onAuthStateChanged(auth, (user) => {
-      void toFirebaseSession(user).then((session) => callback(user ? "SIGNED_IN" : "SIGNED_OUT", session));
+      void toFirebaseSession(user).then(
+        (session) => report(user ? "SIGNED_IN" : "SIGNED_OUT", session),
+        () => report("SIGNED_OUT", null),
+      );
     });
-  });
-  return { data: { subscription: { unsubscribe: () => unsubscribe() } } };
+  }, () => report("SIGNED_OUT", null));
+  return { data: { subscription: { unsubscribe: () => { canceled = true; unsubscribe?.(); } } } };
 }

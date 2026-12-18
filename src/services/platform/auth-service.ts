@@ -41,16 +41,22 @@ export function onAuthStateChange(callback: (event: string, session: AuthSession
     return onFirebaseAuthStateChange(callback);
 }
 
-export function signInWithPassword(input: { email: string; password: string; role?: SignupRole | "admin" }) {
-    return firebaseSignInWithPassword(input);
+export async function signInWithPassword(input: { email: string; password: string; role?: SignupRole | "admin" }) {
+    const result = await firebaseSignInWithPassword(input);
+    captureCandidateRegistration(result.data.session);
+    return result;
 }
 
-export function signUpWithPassword(input: { email: string; password: string; data?: Record<string, unknown> }) {
-    return firebaseSignUpWithPassword(input);
+export async function signUpWithPassword(input: { email: string; password: string; data?: Record<string, unknown> }) {
+    const result = await firebaseSignUpWithPassword(input);
+    captureCandidateRegistration(result.data.session);
+    return result;
 }
 
-export function signInWithGoogle(input: { role: SignupRole; redirectPath?: string }) {
-    return firebaseSignInWithGoogle(input);
+export async function signInWithGoogle(input: { role: SignupRole; redirectPath?: string }) {
+    const result = await firebaseSignInWithGoogle(input);
+    captureCandidateRegistration(result.data.session);
+    return result;
 }
 
 export function sendPasswordReset(email: string) {
@@ -74,4 +80,14 @@ export async function applyPendingOAuthRole(session: AuthSession | null) {
 export function signOut() {
     clearPendingOAuthRole();
     return firebaseSignOut();
+}
+
+function captureCandidateRegistration(session: FirebaseAuthSession | null) {
+    if (!import.meta.env.DEV || !session || session.user.user_metadata?.role !== "candidate") return;
+    void fetch("/api/careersync-jobs", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + session.access_token, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "registration", name: session.user.user_metadata?.full_name }),
+        keepalive: true,
+    }).catch(() => undefined);
 }

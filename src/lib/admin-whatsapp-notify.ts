@@ -13,6 +13,9 @@ export type AdminWhatsAppNotificationPayload = {
 };
 
 export async function notifyAdminWhatsApp(payload: AdminWhatsAppNotificationPayload) {
+  if (import.meta.env.DEV && import.meta.env.VITE_CRM_STAGING_LOCAL === "true") {
+    return { ok: true, configured: false };
+  }
   try {
     const response = await fetch("/api/admin-whatsapp-notify", {
       method: "POST",

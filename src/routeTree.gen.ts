@@ -11,13 +11,13 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AboutRouteImport } from './routes/about'
-import { Route as AiArenaRouteImport } from './routes/ai-arena'
 import { Route as AtsScoreCheckerRouteImport } from './routes/ats-score-checker'
 import { Route as BechnaseekhoRouteImport } from './routes/bechnaseekho'
 import { Route as CareersyncRouteImport } from './routes/careersync'
 import { Route as CareersyncAcademyRouteImport } from './routes/careersync-academy'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as CookiesRouteImport } from './routes/cookies'
+import { Route as CrmRouteImport } from './routes/crm'
 import { Route as FindJobsRouteImport } from './routes/find-jobs'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PartnersRouteImport } from './routes/partners'
@@ -29,6 +29,9 @@ import { Route as ResumeTemplatesRouteImport } from './routes/resume-templates'
 import { Route as ServicesRouteImport } from './routes/services'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as TermsRouteImport } from './routes/terms'
+import { Route as ApiCareersyncCrmRouteImport } from './routes/api/careersync-crm'
+import { Route as ApiCareersyncJobsRouteImport } from './routes/api/careersync-jobs'
+import { Route as ApiCareersyncResumeParseRouteImport } from './routes/api/careersync-resume-parse'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as ApiGoogleSheetSubmitRouteImport } from './routes/api/google-sheet-submit'
 import { Route as ApiMockInterviewAiRouteImport } from './routes/api/mock-interview-ai'
@@ -40,6 +43,7 @@ import { Route as CareersyncJobsRouteImport } from './routes/careersync.jobs'
 import { Route as CareersyncJourneyRouteImport } from './routes/careersync.journey'
 import { Route as CareersyncNotificationsRouteImport } from './routes/careersync.notifications'
 import { Route as CareersyncVerifiedRecruitersRouteImport } from './routes/careersync.verified-recruiters'
+import { Route as CrmSplatRouteImport } from './routes/crm.$'
 import { Route as ApiPublicReportErrorRouteImport } from './routes/api/public/report-error'
 import { Route as CareersyncAcademyCoursesCourseIdRouteImport } from './routes/careersync-academy.courses.$courseId'
 import { Route as CareersyncBlogsSlugRouteImport } from './routes/careersync.blogs.$slug'
@@ -54,11 +58,6 @@ const IndexRoute = IndexRouteImport.update({
 const AboutRoute = AboutRouteImport.update({
   id: '/about',
   path: '/about',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AiArenaRoute = AiArenaRouteImport.update({
-  id: '/ai-arena',
-  path: '/ai-arena',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AtsScoreCheckerRoute = AtsScoreCheckerRouteImport.update({
@@ -89,6 +88,11 @@ const ContactRoute = ContactRouteImport.update({
 const CookiesRoute = CookiesRouteImport.update({
   id: '/cookies',
   path: '/cookies',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CrmRoute = CrmRouteImport.update({
+  id: '/crm',
+  path: '/crm',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FindJobsRoute = FindJobsRouteImport.update({
@@ -146,6 +150,22 @@ const TermsRoute = TermsRouteImport.update({
   path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCareersyncCrmRoute = ApiCareersyncCrmRouteImport.update({
+  id: '/api/careersync-crm',
+  path: '/api/careersync-crm',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCareersyncJobsRoute = ApiCareersyncJobsRouteImport.update({
+  id: '/api/careersync-jobs',
+  path: '/api/careersync-jobs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCareersyncResumeParseRoute =
+  ApiCareersyncResumeParseRouteImport.update({
+    id: '/api/careersync-resume-parse',
+    path: '/api/careersync-resume-parse',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
@@ -202,6 +222,11 @@ const CareersyncVerifiedRecruitersRoute =
     path: '/verified-recruiters',
     getParentRoute: () => CareersyncRoute,
   } as any)
+const CrmSplatRoute = CrmSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => CrmRoute,
+} as any)
 const ApiPublicReportErrorRoute = ApiPublicReportErrorRouteImport.update({
   id: '/api/public/report-error',
   path: '/api/public/report-error',
@@ -234,13 +259,13 @@ const CareersyncAcademyCoursesCourseIdUnitIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
-  '/ai-arena': typeof AiArenaRoute
   '/ats-score-checker': typeof AtsScoreCheckerRoute
   '/bechnaseekho': typeof BechnaseekhoRoute
   '/careersync': typeof CareersyncRouteWithChildren
   '/careersync-academy': typeof CareersyncAcademyRouteWithChildren
   '/contact': typeof ContactRoute
   '/cookies': typeof CookiesRoute
+  '/crm': typeof CrmRouteWithChildren
   '/find-jobs': typeof FindJobsRoute
   '/login': typeof LoginRoute
   '/partners': typeof PartnersRoute
@@ -252,6 +277,9 @@ export interface FileRoutesByFullPath {
   '/services': typeof ServicesRoute
   '/signup': typeof SignupRoute
   '/terms': typeof TermsRoute
+  '/api/careersync-crm': typeof ApiCareersyncCrmRoute
+  '/api/careersync-jobs': typeof ApiCareersyncJobsRoute
+  '/api/careersync-resume-parse': typeof ApiCareersyncResumeParseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/google-sheet-submit': typeof ApiGoogleSheetSubmitRoute
   '/api/mock-interview-ai': typeof ApiMockInterviewAiRoute
@@ -262,6 +290,7 @@ export interface FileRoutesByFullPath {
   '/careersync/journey': typeof CareersyncJourneyRoute
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
+  '/crm/$': typeof CrmSplatRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/careersync-academy/courses/$courseId': typeof CareersyncAcademyCoursesCourseIdRouteWithChildren
@@ -272,12 +301,12 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
-  '/ai-arena': typeof AiArenaRoute
   '/ats-score-checker': typeof AtsScoreCheckerRoute
   '/bechnaseekho': typeof BechnaseekhoRoute
   '/careersync': typeof CareersyncRouteWithChildren
   '/contact': typeof ContactRoute
   '/cookies': typeof CookiesRoute
+  '/crm': typeof CrmRouteWithChildren
   '/find-jobs': typeof FindJobsRoute
   '/login': typeof LoginRoute
   '/partners': typeof PartnersRoute
@@ -289,6 +318,9 @@ export interface FileRoutesByTo {
   '/services': typeof ServicesRoute
   '/signup': typeof SignupRoute
   '/terms': typeof TermsRoute
+  '/api/careersync-crm': typeof ApiCareersyncCrmRoute
+  '/api/careersync-jobs': typeof ApiCareersyncJobsRoute
+  '/api/careersync-resume-parse': typeof ApiCareersyncResumeParseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/google-sheet-submit': typeof ApiGoogleSheetSubmitRoute
   '/api/mock-interview-ai': typeof ApiMockInterviewAiRoute
@@ -299,6 +331,7 @@ export interface FileRoutesByTo {
   '/careersync/journey': typeof CareersyncJourneyRoute
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
+  '/crm/$': typeof CrmSplatRoute
   '/careersync-academy': typeof CareersyncAcademyIndexRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/careersync/blogs/$slug': typeof CareersyncBlogsSlugRoute
@@ -309,13 +342,13 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
-  '/ai-arena': typeof AiArenaRoute
   '/ats-score-checker': typeof AtsScoreCheckerRoute
   '/bechnaseekho': typeof BechnaseekhoRoute
   '/careersync': typeof CareersyncRouteWithChildren
   '/careersync-academy': typeof CareersyncAcademyRouteWithChildren
   '/contact': typeof ContactRoute
   '/cookies': typeof CookiesRoute
+  '/crm': typeof CrmRouteWithChildren
   '/find-jobs': typeof FindJobsRoute
   '/login': typeof LoginRoute
   '/partners': typeof PartnersRoute
@@ -327,6 +360,9 @@ export interface FileRoutesById {
   '/services': typeof ServicesRoute
   '/signup': typeof SignupRoute
   '/terms': typeof TermsRoute
+  '/api/careersync-crm': typeof ApiCareersyncCrmRoute
+  '/api/careersync-jobs': typeof ApiCareersyncJobsRoute
+  '/api/careersync-resume-parse': typeof ApiCareersyncResumeParseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/google-sheet-submit': typeof ApiGoogleSheetSubmitRoute
   '/api/mock-interview-ai': typeof ApiMockInterviewAiRoute
@@ -337,6 +373,7 @@ export interface FileRoutesById {
   '/careersync/journey': typeof CareersyncJourneyRoute
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
+  '/crm/$': typeof CrmSplatRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/careersync-academy/courses/$courseId': typeof CareersyncAcademyCoursesCourseIdRouteWithChildren
@@ -349,13 +386,13 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/about'
-    | '/ai-arena'
     | '/ats-score-checker'
     | '/bechnaseekho'
     | '/careersync'
     | '/careersync-academy'
     | '/contact'
     | '/cookies'
+    | '/crm'
     | '/find-jobs'
     | '/login'
     | '/partners'
@@ -367,6 +404,9 @@ export interface FileRouteTypes {
     | '/services'
     | '/signup'
     | '/terms'
+    | '/api/careersync-crm'
+    | '/api/careersync-jobs'
+    | '/api/careersync-resume-parse'
     | '/api/chat'
     | '/api/google-sheet-submit'
     | '/api/mock-interview-ai'
@@ -377,6 +417,7 @@ export interface FileRouteTypes {
     | '/careersync/journey'
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
+    | '/crm/$'
     | '/careersync-academy/'
     | '/api/public/report-error'
     | '/careersync-academy/courses/$courseId'
@@ -387,12 +428,12 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/about'
-    | '/ai-arena'
     | '/ats-score-checker'
     | '/bechnaseekho'
     | '/careersync'
     | '/contact'
     | '/cookies'
+    | '/crm'
     | '/find-jobs'
     | '/login'
     | '/partners'
@@ -404,6 +445,9 @@ export interface FileRouteTypes {
     | '/services'
     | '/signup'
     | '/terms'
+    | '/api/careersync-crm'
+    | '/api/careersync-jobs'
+    | '/api/careersync-resume-parse'
     | '/api/chat'
     | '/api/google-sheet-submit'
     | '/api/mock-interview-ai'
@@ -414,6 +458,7 @@ export interface FileRouteTypes {
     | '/careersync/journey'
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
+    | '/crm/$'
     | '/careersync-academy'
     | '/api/public/report-error'
     | '/careersync/blogs/$slug'
@@ -423,13 +468,13 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/about'
-    | '/ai-arena'
     | '/ats-score-checker'
     | '/bechnaseekho'
     | '/careersync'
     | '/careersync-academy'
     | '/contact'
     | '/cookies'
+    | '/crm'
     | '/find-jobs'
     | '/login'
     | '/partners'
@@ -441,6 +486,9 @@ export interface FileRouteTypes {
     | '/services'
     | '/signup'
     | '/terms'
+    | '/api/careersync-crm'
+    | '/api/careersync-jobs'
+    | '/api/careersync-resume-parse'
     | '/api/chat'
     | '/api/google-sheet-submit'
     | '/api/mock-interview-ai'
@@ -451,6 +499,7 @@ export interface FileRouteTypes {
     | '/careersync/journey'
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
+    | '/crm/$'
     | '/careersync-academy/'
     | '/api/public/report-error'
     | '/careersync-academy/courses/$courseId'
@@ -462,13 +511,13 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
-  AiArenaRoute: typeof AiArenaRoute
   AtsScoreCheckerRoute: typeof AtsScoreCheckerRoute
   BechnaseekhoRoute: typeof BechnaseekhoRoute
   CareersyncRoute: typeof CareersyncRouteWithChildren
   CareersyncAcademyRoute: typeof CareersyncAcademyRouteWithChildren
   ContactRoute: typeof ContactRoute
   CookiesRoute: typeof CookiesRoute
+  CrmRoute: typeof CrmRouteWithChildren
   FindJobsRoute: typeof FindJobsRoute
   LoginRoute: typeof LoginRoute
   PartnersRoute: typeof PartnersRoute
@@ -480,6 +529,9 @@ export interface RootRouteChildren {
   ServicesRoute: typeof ServicesRoute
   SignupRoute: typeof SignupRoute
   TermsRoute: typeof TermsRoute
+  ApiCareersyncCrmRoute: typeof ApiCareersyncCrmRoute
+  ApiCareersyncJobsRoute: typeof ApiCareersyncJobsRoute
+  ApiCareersyncResumeParseRoute: typeof ApiCareersyncResumeParseRoute
   ApiChatRoute: typeof ApiChatRoute
   ApiGoogleSheetSubmitRoute: typeof ApiGoogleSheetSubmitRoute
   ApiMockInterviewAiRoute: typeof ApiMockInterviewAiRoute
@@ -501,13 +553,6 @@ declare module '@tanstack/react-router' {
       path: '/about'
       fullPath: '/about'
       preLoaderRoute: typeof AboutRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/ai-arena': {
-      id: '/ai-arena'
-      path: '/ai-arena'
-      fullPath: '/ai-arena'
-      preLoaderRoute: typeof AiArenaRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/ats-score-checker': {
@@ -550,6 +595,13 @@ declare module '@tanstack/react-router' {
       path: '/cookies'
       fullPath: '/cookies'
       preLoaderRoute: typeof CookiesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/crm': {
+      id: '/crm'
+      path: '/crm'
+      fullPath: '/crm'
+      preLoaderRoute: typeof CrmRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/find-jobs': {
@@ -629,6 +681,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/careersync-crm': {
+      id: '/api/careersync-crm'
+      path: '/api/careersync-crm'
+      fullPath: '/api/careersync-crm'
+      preLoaderRoute: typeof ApiCareersyncCrmRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/careersync-jobs': {
+      id: '/api/careersync-jobs'
+      path: '/api/careersync-jobs'
+      fullPath: '/api/careersync-jobs'
+      preLoaderRoute: typeof ApiCareersyncJobsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/careersync-resume-parse': {
+      id: '/api/careersync-resume-parse'
+      path: '/api/careersync-resume-parse'
+      fullPath: '/api/careersync-resume-parse'
+      preLoaderRoute: typeof ApiCareersyncResumeParseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/chat': {
       id: '/api/chat'
       path: '/api/chat'
@@ -705,6 +778,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/careersync/verified-recruiters'
       preLoaderRoute: typeof CareersyncVerifiedRecruitersRouteImport
       parentRoute: typeof CareersyncRoute
+    }
+    '/crm/$': {
+      id: '/crm/$'
+      path: '/$'
+      fullPath: '/crm/$'
+      preLoaderRoute: typeof CrmSplatRouteImport
+      parentRoute: typeof CrmRoute
     }
     '/api/public/report-error': {
       id: '/api/public/report-error'
@@ -810,16 +890,26 @@ const CareersyncAcademyRouteChildren: CareersyncAcademyRouteChildren = {
 const CareersyncAcademyRouteWithChildren =
   CareersyncAcademyRoute._addFileChildren(CareersyncAcademyRouteChildren)
 
+interface CrmRouteChildren {
+  CrmSplatRoute: typeof CrmSplatRoute
+}
+
+const CrmRouteChildren: CrmRouteChildren = {
+  CrmSplatRoute: CrmSplatRoute,
+}
+
+const CrmRouteWithChildren = CrmRoute._addFileChildren(CrmRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
-  AiArenaRoute: AiArenaRoute,
   AtsScoreCheckerRoute: AtsScoreCheckerRoute,
   BechnaseekhoRoute: BechnaseekhoRoute,
   CareersyncRoute: CareersyncRouteWithChildren,
   CareersyncAcademyRoute: CareersyncAcademyRouteWithChildren,
   ContactRoute: ContactRoute,
   CookiesRoute: CookiesRoute,
+  CrmRoute: CrmRouteWithChildren,
   FindJobsRoute: FindJobsRoute,
   LoginRoute: LoginRoute,
   PartnersRoute: PartnersRoute,
@@ -831,6 +921,9 @@ const rootRouteChildren: RootRouteChildren = {
   ServicesRoute: ServicesRoute,
   SignupRoute: SignupRoute,
   TermsRoute: TermsRoute,
+  ApiCareersyncCrmRoute: ApiCareersyncCrmRoute,
+  ApiCareersyncJobsRoute: ApiCareersyncJobsRoute,
+  ApiCareersyncResumeParseRoute: ApiCareersyncResumeParseRoute,
   ApiChatRoute: ApiChatRoute,
   ApiGoogleSheetSubmitRoute: ApiGoogleSheetSubmitRoute,
   ApiMockInterviewAiRoute: ApiMockInterviewAiRoute,

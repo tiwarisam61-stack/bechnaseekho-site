@@ -1216,10 +1216,12 @@ function ApplyModal({ job, onClose }: { job: Job | null; onClose: () => void }) 
       toast.error(submitError);
       return;
     }
-    toast.success("Application submitted! Opening WhatsApp to notify the recruiter…");
+    const canNotifyRecruiter = Boolean(job.recruiter_whatsapp)
+      && !(import.meta.env.DEV && import.meta.env.VITE_CRM_STAGING_LOCAL === "true");
+    toast.success(canNotifyRecruiter ? "Application submitted! Opening WhatsApp to notify the recruiter…" : "Application submitted.");
     setDone(true);
 
-    if (job.recruiter_whatsapp) {
+    if (canNotifyRecruiter && job.recruiter_whatsapp) {
       const digits = job.recruiter_whatsapp.replace(/\D/g, "");
       const msg =
         `Hello ${job.company} team,%0A%0A` +

@@ -33,32 +33,53 @@ export const Route = createFileRoute("/api/careersync-jobs")({
       GET: async ({ request }) => {
         try {
           const url = new URL(request.url);
-          const role = url.searchParams.get("role");
-          const email = clean(url.searchParams.get("email"), 255).toLowerCase();
-          const userId = clean(url.searchParams.get("userId"), 160);
+          const resource = url.searchParams.get("resource");
+          if (process.env.CRM_HOSTED_STAGING === "true" && resource === "resume-insights") {
+            const { firebaseIdentity } = await import("@/lib/firebase-identity.server");
+            const actor = await firebaseIdentity(request, true);
+            const supabaseAdmin = await getSupabaseAdmin();
+            const session = await supabaseAdmin.rpc("careersync_crm", {
+              actor_uid: actor.uid, operation: "session", input: {},
+            });
+            if (session.error && session.error.code !== "42501") throw session.error;
+            const staff = session.data as { role?: string } | null;
+            if (staff?.role !== "management") return privateJson({ error: "CRM management access required." }, 403);
+            const insights = await getResumeStorageInsights(supabaseAdmin, true, false);
+            return privateJson({ resumeInsights: { storageCount: insights.storageCount,
+              recruiterCandidateCount: insights.recruiterCandidateCount, checkedAt: insights.checkedAt } });
+          }
+          const publicJobs = !resource && url.searchParams.get("role") === "public";
+          const actor = publicJobs || (!resource && !request.headers.has("Authorization"))
+            ? null : await getActor(request);
+          const role = actor?.role ?? "public";
+          const email = actor?.email ?? "";
+          const userId = actor?.uid ?? "";
           const supabaseAdmin = await getSupabaseAdmin();
 
           if (url.searchParams.get("resource") === "applications") {
-            const applications = await listApplicationsForRole({ supabaseAdmin, role, email, userId });
-            return Response.json({ applications: applications.map((application) => toDemoApplication(application)) });
+            const applications = await listApplicationsForRole({ supabaseAdmin, role, email, userId, profileId: actor?.profileId ?? null });
+            const access = role === "company" ? await approvedApplications(supabaseAdmin, applications) : new Set<string>();
+            return privateJson({ applications: applications.map((row) => visibleApplication(row, role, access.has(row.id))) });
           }
 
           if (url.searchParams.get("resource") === "resume-download") {
-            if (role !== "admin") return Response.json({ error: "Admin access required." }, { status: 403 });
             const path = requireStoragePath(url.searchParams.get("path"));
+            if (!(await canDownloadResume(supabaseAdmin, actor, path))) {
+              return Response.json({ error: "Resume access denied." }, { status: 403 });
+            }
             const fileName = clean(url.searchParams.get("fileName"), 180) || path.split("/").pop() || "resume";
             const signed = await supabaseAdmin.storage
               .from(getResumeBucket())
-              .createSignedUrl(path, 60 * 10, { download: fileName });
+              .createSignedUrl(path, 60 * 2, { download: fileName });
 
             if (signed.error) throw signed.error;
-            return Response.redirect(signed.data.signedUrl, 302);
+            return Response.json({ url: signed.data.signedUrl }, { headers: { "Cache-Control": "private, no-store" } });
           }
 
           if (url.searchParams.get("resource") === "resume-insights") {
             if (role !== "admin" && role !== "company") return Response.json({ error: "Admin or company access required." }, { status: 403 });
-            const insights = await getResumeStorageInsights(supabaseAdmin);
-            return Response.json({ resumeInsights: role === "company" ? sanitizeResumeInsightsForCompany(insights) : insights });
+            const insights = await getResumeStorageInsights(supabaseAdmin, role === "admin");
+            return privateJson({ resumeInsights: role === "company" ? sanitizeResumeInsightsForCompany(insights) : insights });
           }
 
           let query = supabaseAdmin
@@ -83,8 +104,11 @@ export const Route = createFileRoute("/api/careersync-jobs")({
             ? (data ?? []).filter((job) => isCompanyJobMatch(job, email))
             : (data ?? []);
 
-          return Response.json({
-            jobs: jobs.map((job) => toDemoJob(job, role === "company" ? userId : null)),
+          return privateJson({
+            jobs: jobs.map((job) => {
+              const result = toDemoJob(job, role === "company" ? userId : null);
+              return role === "admin" || role === "company" ? result : { ...result, recruiter_notes: null };
+            }),
           });
         } catch (error) {
           return sharedJobError(error);
@@ -98,9 +122,10 @@ export const Route = createFileRoute("/api/careersync-jobs")({
             const formData = await request.formData();
             const file = formData.get("file");
             if (!(file instanceof File)) throw new Error("Missing required field: file");
+            const actor = request.headers.has("Authorization") ? await getActor(request) : null;
             const resume = await uploadResumeFile({
               supabaseAdmin,
-              userId: requireText(formData.get("userId"), "userId", 160),
+              userId: actor?.uid ?? "guest-" + crypto.randomUUID(),
               file,
               candidateName: clean(formData.get("candidateName"), 160),
               candidateEmail: clean(formData.get("candidateEmail"), 255).toLowerCase(),
@@ -110,13 +135,67 @@ export const Route = createFileRoute("/api/careersync-jobs")({
               candidateLastRole: clean(formData.get("candidateLastRole"), 160),
               source: clean(formData.get("source"), 80),
             });
-            return Response.json({ resume });
+            if (process.env.CRM_LOCAL_ENABLED === "true") {
+              try {
+                const { captureWebIntake } = await import("@/lib/crm-intake.server");
+                await captureWebIntake({
+                  kind: "resume",
+                  eventId: resume.path,
+                  uid: actor?.role === "candidate" ? actor.uid : null,
+                  path: resume.path,
+                  profile: {
+                    name: clean(formData.get("candidateName"), 160),
+                    phone: clean(formData.get("candidatePhone"), 30),
+                    email: (actor?.role === "candidate" ? actor.email : null) ?? clean(formData.get("candidateEmail"), 255),
+                    verified_email: actor?.role === "candidate" ? actor.email : null,
+                    city: clean(formData.get("candidateCity"), 120),
+                  },
+                });
+              } catch {
+                // The stored object remains available for reconciliation.
+                console.warn("CareerSync: resume intake needs reconciliation.");
+              }
+            }
+            return privateJson({ resume });
           }
 
           const payload = await request.json();
+          if (payload?.type === "portal_profile") {
+            const { hostedCrmStagingEnabled } = await import("@/lib/crm-hosted-staging.server");
+            if (!hostedCrmStagingEnabled()) return privateJson({ error: "Shared profiles are unavailable." }, 404);
+            const actor = await getActor(request, "candidate");
+            const { portalSelfRequest } = await import("@/lib/candidate-portal.server");
+            const result = await portalSelfRequest(actor.uid, payload);
+            return privateJson(result.body, result.status);
+          }
+          if (payload?.type === "registration") {
+            if (process.env.CRM_LOCAL_ENABLED !== "true") return privateJson({ accepted: false });
+            const { captureWebIntake, isolatedCrmEnabled } = await import("@/lib/crm-intake.server");
+            if (!isolatedCrmEnabled()) return privateJson({ accepted: false });
+            const actor = await getActor(request, "candidate");
+            await captureWebIntake({
+              kind: "registration",
+              eventId: actor.uid + ":" + await resumeOwnerFolder(actor.email ?? "unverified"),
+              uid: actor.uid,
+              profile: { name: clean(payload.name, 160), email: actor.email, verified_email: actor.email },
+            });
+            return privateJson({ accepted: true });
+          }
           if (payload?.type === "application") {
-            const originalUserId = requireText(payload.userId, "userId", 160);
-            const application = await applicationPayload(supabaseAdmin, payload);
+            const actor = await getActor(request, "candidate");
+            const originalUserId = actor.uid;
+            const jobId = requireUuid(payload.jobId, "jobId");
+            const { data: job, error: jobError } = await supabaseAdmin.from("jobs").select("id")
+              .eq("id", jobId).eq("status", "approved").eq("is_active", true).eq("is_verified", true).maybeSingle();
+            if (jobError) throw jobError;
+            if (!job) return Response.json({ error: "Job is unavailable." }, { status: 404 });
+            const path = requireStoragePath(payload.resumePath);
+            if (!path.startsWith(await resumeOwnerFolder(actor.uid) + "/")) {
+              return Response.json({ error: "Resume access denied." }, { status: 403 });
+            }
+            const application = await applicationPayload(supabaseAdmin, {
+              ...payload, userId: await resolveVerifiedCandidate(supabaseAdmin, actor), resumePath: path, resumeUrl: null,
+            });
             const { data: existing, error: existingError } = await supabaseAdmin
               .from("applications")
               .select("*")
@@ -133,7 +212,7 @@ export const Route = createFileRoute("/api/careersync-jobs")({
                   email: application.email,
                   phone: application.phone,
                   resume_path: application.resume_path,
-                  resume_url: application.resume_url,
+                  resume_url: null,
                   cover_letter: application.cover_letter,
                   updated_at: new Date().toISOString(),
                 })
@@ -155,11 +234,13 @@ export const Route = createFileRoute("/api/careersync-jobs")({
           }
 
           if (payload?.type === "repair-applications") {
+            await getActor(request, "admin");
             const result = await repairApplications(supabaseAdmin, payload.applications);
             return Response.json(result);
           }
 
-          const recruiterEmail = clean(payload.recruiterEmail, 255).toLowerCase();
+          const actor = await getActor(request, "company", "admin");
+          const recruiterEmail = actor.email;
 
           const { data, error } = await supabaseAdmin
             .from("jobs")
@@ -175,7 +256,7 @@ export const Route = createFileRoute("/api/careersync-jobs")({
             .single();
 
           if (error) throw error;
-          return Response.json({ job: toDemoJob(data, clean(payload.localOwnerId, 160) || null) });
+          return Response.json({ job: toDemoJob(data, actor.uid) });
         } catch (error) {
           return sharedJobError(error);
         }
@@ -185,7 +266,9 @@ export const Route = createFileRoute("/api/careersync-jobs")({
           const payload = await request.json();
           const jobId = requireUuid(payload.jobId, "jobId");
           const supabaseAdmin = await getSupabaseAdmin();
-          const recruiterEmail = clean(payload.recruiterEmail, 255).toLowerCase();
+          const actor = await getActor(request, "company", "admin");
+          await requireJobAccess(supabaseAdmin, jobId, actor);
+          const recruiterEmail = actor.email;
 
           const { data, error } = await supabaseAdmin
             .from("jobs")
@@ -201,7 +284,7 @@ export const Route = createFileRoute("/api/careersync-jobs")({
             .single();
 
           if (error) throw error;
-          return Response.json({ job: toDemoJob(data, clean(payload.localOwnerId, 160) || null) });
+          return Response.json({ job: toDemoJob(data, actor.uid) });
         } catch (error) {
           return sharedJobError(error);
         }
@@ -210,6 +293,7 @@ export const Route = createFileRoute("/api/careersync-jobs")({
         try {
           const payload = await request.json();
           if (payload?.type === "application-unlock-request") {
+            const actor = await getActor(request, "company");
             const applicationId = requireUuid(payload.applicationId, "applicationId");
             const supabaseAdmin = await getSupabaseAdmin();
             const { data: existing, error: existingError } = await supabaseAdmin
@@ -219,10 +303,11 @@ export const Route = createFileRoute("/api/careersync-jobs")({
               .single();
             if (existingError) throw existingError;
 
+            await requireJobAccess(supabaseAdmin, existing.job_id, actor);
             const nextCoverLetter = appendApplicationMeta(existing.cover_letter, [
               `Unlock Requested: true`,
               `Unlock Status: requested`,
-              `Unlock Requested By: ${clean(payload.requestedBy, 120) || "Company recruiter"}`,
+              `Unlock Requested By: ${actor.uid}`,
               `Unlock Requested At: ${new Date().toISOString()}`,
               `Admin Log: ${new Date().toISOString()} | unlock_requested | ${clean(payload.note, 240) || "Recruiter requested full profile and resume access."}`,
             ]);
@@ -235,28 +320,34 @@ export const Route = createFileRoute("/api/careersync-jobs")({
               .single();
 
             if (error) throw error;
-            return Response.json({ application: toDemoApplication(data) });
+            return privateJson({ application: visibleApplication(data, "company") });
           }
 
           if (payload?.type === "database-profile-unlock-request") {
+            const actor = await getActor(request, "company");
             const supabaseAdmin = await getSupabaseAdmin();
             const resumePath = requireStoragePath(payload.resumePath);
             const jobId = requireUuid(payload.jobId, "jobId");
+            await requireJobAccess(supabaseAdmin, jobId, actor);
             const application = await createDatabaseProfileUnlockRequest({
               supabaseAdmin,
               resumePath,
               jobId,
-              requestedBy: clean(payload.requestedBy, 120) || "Company recruiter",
-              requesterUserId: clean(payload.requesterUserId, 160),
-              requesterEmail: clean(payload.requesterEmail, 255).toLowerCase(),
+              requestedBy: actor.uid,
+              requesterUserId: actor.uid,
+              requesterEmail: actor.email ?? "",
               note: clean(payload.note, 240),
             });
-            return Response.json({ application: toDemoApplication(application) });
+            return privateJson({ application: visibleApplication(application, "company") });
           }
 
           if (payload?.type === "application-unlock-review") {
+            const actor = await getActor(request, "admin");
             const applicationId = requireUuid(payload.applicationId, "applicationId");
-            const approved = Boolean(payload.approved);
+            if (typeof payload.approved !== "boolean") {
+              return Response.json({ error: "A review decision is required." }, { status: 400 });
+            }
+            const approved = payload.approved;
             const supabaseAdmin = await getSupabaseAdmin();
             const { data: existing, error: existingError } = await supabaseAdmin
               .from("applications")
@@ -265,26 +356,25 @@ export const Route = createFileRoute("/api/careersync-jobs")({
               .single();
             if (existingError) throw existingError;
 
-            const status = approved ? "under_review" : existing.status || "submitted";
             const nextCoverLetter = appendApplicationMeta(existing.cover_letter, [
               `Unlock Status: ${approved ? "approved" : "rejected"}`,
-              `Unlock Reviewed By: ${clean(payload.reviewedBy, 120) || "CareerSync admin"}`,
+              `Unlock Reviewed By: ${actor.uid}`,
               `Unlock Reviewed At: ${new Date().toISOString()}`,
               `Admin Log: ${new Date().toISOString()} | unlock_${approved ? "approved" : "rejected"} | ${clean(payload.note, 240) || (approved ? "Profile sharing approved for recruiter." : "Profile sharing request rejected.")}`,
             ]);
 
-            const { data, error } = await supabaseAdmin
-              .from("applications")
-              .update({ status, cover_letter: nextCoverLetter, updated_at: new Date().toISOString() })
-              .eq("id", applicationId)
-              .select("*")
-              .single();
-
+            const { data, error } = await supabaseAdmin.rpc("careersync_review_resume", {
+              actor_uid: actor.uid,
+              target_application: applicationId,
+              next_approval: approved,
+              review_note: nextCoverLetter,
+            }).single();
             if (error) throw error;
             return Response.json({ application: toDemoApplication(data) });
           }
 
           if (payload?.type === "application-status") {
+            await getActor(request, "admin");
             const applicationId = requireUuid(payload.applicationId, "applicationId");
             const status = normalizeApplicationStatus(payload.status);
             const supabaseAdmin = await getSupabaseAdmin();
@@ -313,6 +403,7 @@ export const Route = createFileRoute("/api/careersync-jobs")({
           }
 
           const jobId = requireUuid(payload.jobId, "jobId");
+          await getActor(request, "admin");
           const status = normalizeStatus(payload.status);
           const supabaseAdmin = await getSupabaseAdmin();
 
@@ -336,6 +427,97 @@ export const Route = createFileRoute("/api/careersync-jobs")({
     },
   },
 });
+
+function privateJson(data: unknown, status = 200) {
+  return Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
+}
+
+async function resumeOwnerFolder(uid: string) {
+  const { createHash } = await import("node:crypto");
+  return createHash("sha256").update(uid).digest("hex");
+}
+
+async function approvedApplications(
+  db: Awaited<ReturnType<typeof getSupabaseAdmin>>,
+  applications: ApplicationRow[],
+) {
+  if (!applications.length) return new Set<string>();
+  const { data, error } = await db.from("careersync_resume_access").select("application_id")
+    .eq("approved", true).in("application_id", applications.map((row) => row.id));
+  if (error) throw error;
+  return new Set(data.map((row) => row.application_id));
+}
+
+function visibleApplication(application: ApplicationRow, role: string, approved = false) {
+  const response = toDemoApplication(application);
+  if (role !== "company" || approved) return response;
+  const status = [...(application.cover_letter ?? "").matchAll(/^Unlock Status: (rejected|requested)$/gim)].at(-1)?.[1];
+  return {
+    ...response,
+    email: "",
+    phone: null,
+    resume_path: null,
+    cover_letter: status ? "Unlock Status: " + status.toLowerCase() : null,
+  };
+}
+
+async function canDownloadResume(
+  db: Awaited<ReturnType<typeof getSupabaseAdmin>>,
+  actor: Awaited<ReturnType<typeof getActor>> | null,
+  path: string,
+) {
+  if (!actor || !["admin", "candidate", "company"].includes(actor.role)) return false;
+  if (actor.role === "admin") return true;
+  if (actor.role === "candidate" && path.startsWith(await resumeOwnerFolder(actor.uid) + "/")) return true;
+  const { data, error } = await db.from("applications").select("*").eq("resume_path", path);
+  if (error) throw error;
+  if (actor.role === "candidate") return Boolean(actor.profileId && data.some((row) => row.user_id === actor.profileId));
+  if (actor.role !== "company" || !actor.email) return false;
+  const access = await approvedApplications(db, data);
+  const ids = data.filter((row) => access.has(row.id)).map((row) => row.job_id);
+  if (!ids.length) return false;
+  const { data: jobs, error: jobsError } = await db.from("jobs").select("company, recruiter_email").in("id", ids);
+  if (jobsError) throw jobsError;
+  return jobs.some((job) => isCompanyJobMatch(job, actor.email!));
+}
+
+async function getActor(request: Request, ...roles: string[]) {
+  const { sharedActor } = await import("@/lib/shared-actor.server");
+  return sharedActor(request, ...roles);
+}
+
+async function requireJobAccess(
+  db: Awaited<ReturnType<typeof getSupabaseAdmin>>,
+  id: string,
+  actor: Awaited<ReturnType<typeof getActor>>,
+) {
+  if (actor.role === "admin") return;
+  const { data, error } = await db.from("jobs").select("recruiter_email").eq("id", id).maybeSingle();
+  if (error) throw error;
+  if (!actor.email || data?.recruiter_email?.trim().toLowerCase() !== actor.email) {
+    const { IdentityError } = await import("@/lib/firebase-identity.server");
+    throw new IdentityError(403);
+  }
+}
+
+async function resolveVerifiedCandidate(
+  db: Awaited<ReturnType<typeof getSupabaseAdmin>>,
+  actor: Awaited<ReturnType<typeof getActor>>,
+) {
+  if (actor.profileId) return actor.profileId;
+  const { createHash } = await import("node:crypto");
+  const accountKey = createHash("sha256").update(actor.uid).digest("hex").slice(0, 40);
+  const result = await db.auth.admin.createUser({
+    email: "firebase-" + accountKey + "@careersync.invalid",
+    email_confirm: true,
+    password: randomAuthPassword(),
+    app_metadata: { careersync_firebase_uid: actor.uid },
+  });
+  if (result.data.user) return result.data.user.id;
+  const retry = await db.rpc("careersync_actor", { firebase_uid: actor.uid });
+  if (retry.data?.[0]?.profile_id) return retry.data[0].profile_id;
+  throw new Error("Could not prepare application account.");
+}
 
 async function getSupabaseAdmin() {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -388,7 +570,7 @@ function toDemoApplication(application: ApplicationRow, displayUserId = applicat
     email: application.email,
     phone: application.phone,
     resume_path: application.resume_path,
-    resume_url: application.resume_url,
+    resume_url: null,
     cover_letter: application.cover_letter,
     status: application.status,
     created_at: application.created_at,
@@ -609,7 +791,7 @@ async function uploadResumeFile({
   const extension = getResumeExtension(file.name);
   const body = new Blob([await file.arrayBuffer()], { type: file.type || "application/octet-stream" });
   const nameSegment = safePathSegment(candidateName || file.name.replace(/\.(pdf|doc|docx)$/i, ""));
-  const path = `${safePathSegment(userId)}/${Date.now()}-${nameSegment}-${randomId()}${extension}`;
+  const path = `${await resumeOwnerFolder(userId)}/${Date.now()}-${nameSegment}-${randomId()}${extension}`;
   const bucket = getResumeBucket();
   const metadata = {
     originalFileName: clean(file.name, 180) || `resume${extension}`,
@@ -648,7 +830,7 @@ async function uploadResumeFile({
 
   const signed = await supabaseAdmin.storage
     .from(bucket)
-    .createSignedUrl(path, 60 * 60 * 24 * 30);
+    .createSignedUrl(path, 60 * 5);
 
   if (signed.error) {
     throw new Error(`Resume was uploaded, but signed link could not be created from bucket "${bucket}": ${getErrorMessage(signed.error)}`);
@@ -815,7 +997,11 @@ function isMissingStorageBucket(error: unknown) {
   return /bucket not found|not found/i.test(getErrorMessage(error));
 }
 
-async function getResumeStorageInsights(supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdmin>>) {
+async function getResumeStorageInsights(
+  supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdmin>>,
+  includeRecruiterResumes: boolean,
+  includeFiles = true,
+) {
   const bucket = getResumeBucket();
   let root = await supabaseAdmin.storage.from(bucket).list("", { limit: 1000 });
   if (root.error && isMissingStorageBucket(root.error)) {
@@ -825,13 +1011,44 @@ async function getResumeStorageInsights(supabaseAdmin: Awaited<ReturnType<typeof
   if (root.error) throw new Error(`Could not read Supabase Storage bucket "${bucket}": ${getErrorMessage(root.error)}`);
 
   let storageCount = 0;
+  let recruiterCandidateCount = 0;
   const fileTasks: Array<Promise<StorageFileInsight>> = [];
 
   for (const item of root.data ?? []) {
     if (!item.name) continue;
+    if (item.name === "crm-recruiter" && !item.metadata) {
+      if (!includeRecruiterResumes) continue;
+      const storage = supabaseAdmin.storage.from(bucket);
+      const pageSize = 100;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data: folders, error } = await storage.list(item.name, {
+          limit: pageSize, offset, sortBy: { column: "name", order: "asc" },
+        });
+        if (error) throw new Error("Could not read CRM resume folders.");
+        const candidates = folders.filter((folder) =>
+          !folder.metadata && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(folder.name));
+        const latest = await Promise.all(candidates.map(async ({ name }) => {
+          const folder = `${item.name}/${name}`;
+          const result = await storage.list(folder, { limit: 1, sortBy: { column: "created_at", order: "desc" } });
+          if (result.error) throw new Error("Could not read candidate resumes.");
+          const file = result.data[0];
+          return file?.metadata ? { folder, file } : null;
+        }));
+        for (const entry of latest) {
+          if (!entry) continue;
+          storageCount += 1;
+          recruiterCandidateCount += 1;
+          if (includeFiles) fileTasks.push(toStorageFileInsight({
+            supabaseAdmin, bucket, path: `${entry.folder}/${entry.file.name}`, folder: entry.folder, item: entry.file,
+          }));
+        }
+        if (folders.length < pageSize) break;
+      }
+      continue;
+    }
     if (item.metadata) {
       storageCount += 1;
-      fileTasks.push(toStorageFileInsight({ supabaseAdmin, bucket, path: item.name, folder: item.name, item }));
+      if (includeFiles) fileTasks.push(toStorageFileInsight({ supabaseAdmin, bucket, path: item.name, folder: item.name, item }));
       continue;
     }
 
@@ -841,7 +1058,7 @@ async function getResumeStorageInsights(supabaseAdmin: Awaited<ReturnType<typeof
       if (!file.name || !file.metadata) continue;
       storageCount += 1;
       const path = `${item.name}/${file.name}`;
-      fileTasks.push(toStorageFileInsight({ supabaseAdmin, bucket, path, folder: item.name, item: file }));
+      if (includeFiles) fileTasks.push(toStorageFileInsight({ supabaseAdmin, bucket, path, folder: item.name, item: file }));
     }
   }
 
@@ -854,6 +1071,7 @@ async function getResumeStorageInsights(supabaseAdmin: Awaited<ReturnType<typeof
   return {
     bucket,
     storageCount,
+    recruiterCandidateCount,
     samplePaths: finalFiles.map((file) => file.path).slice(0, 100),
     storageFiles: finalFiles.slice(0, 200),
     checkedAt: new Date().toISOString(),
@@ -1005,18 +1223,20 @@ async function listApplicationsForRole({
   role,
   email,
   userId,
+  profileId,
 }: {
   supabaseAdmin: Awaited<ReturnType<typeof getSupabaseAdmin>>;
   role: string | null;
   email: string;
   userId: string;
+  profileId: string | null;
 }) {
   let jobQuery = supabaseAdmin.from("jobs").select("id, company, recruiter_email").limit(200);
   if (role === "company") {
     if (!email) return [];
   } else if (role !== "admin") {
     if (!userId && !email) return [];
-    const resolvedUserId = await findApplicationUserId({ supabaseAdmin, userId, email });
+    const resolvedUserId = profileId;
     if (!resolvedUserId) return [];
     const applicationQuery = supabaseAdmin
       .from("applications")
@@ -1052,41 +1272,7 @@ async function listApplicationsForRole({
 
 function isCompanyJobMatch(job: Pick<JobRow, "company" | "recruiter_email">, email: string) {
   const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail) return false;
-  const recruiterEmail = (job.recruiter_email ?? "").trim().toLowerCase();
-  if (recruiterEmail && recruiterEmail === normalizedEmail) return true;
-
-  const domain = getCompanyEmailDomain(normalizedEmail);
-  if (!domain) return false;
-  const recruiterDomain = getCompanyEmailDomain(recruiterEmail);
-  if (recruiterDomain && recruiterDomain === domain) return true;
-
-  const companyKey = normalizeCompanyKey(job.company);
-  return Boolean(companyKey && companyKey === normalizeCompanyKey(domain));
-}
-
-function getCompanyEmailDomain(email: string) {
-  const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
-  if (!domain || FREE_EMAIL_DOMAINS.has(domain)) return "";
-  return domain.replace(/^www\./, "");
-}
-
-const FREE_EMAIL_DOMAINS = new Set([
-  "gmail.com",
-  "yahoo.com",
-  "hotmail.com",
-  "outlook.com",
-  "icloud.com",
-  "rediffmail.com",
-  "proton.me",
-]);
-
-function normalizeCompanyKey(value: string | null) {
-  return (value ?? "")
-    .toLowerCase()
-    .replace(/^www\./, "")
-    .replace(/\.(co\.in|com|in|net|org|io)$/i, "")
-    .replace(/[^a-z0-9]+/g, "");
+  return Boolean(normalizedEmail) && job.recruiter_email?.trim().toLowerCase() === normalizedEmail;
 }
 
 function toStringArray(value: unknown) {
@@ -1156,9 +1342,12 @@ function requireUuid(value: unknown, label: string) {
 }
 
 function sharedJobError(error: unknown) {
+  if (error instanceof Error && error.name === "IdentityError" && "status" in error) {
+    return Response.json({ error: error.message }, { status: Number(error.status) });
+  }
   const message = getErrorMessage(error);
   const status = /missing supabase/i.test(message) ? 503 : /missing|required|invalid/i.test(message) ? 400 : 500;
-  return Response.json({ error: message }, { status });
+  return Response.json({ error: status === 400 ? "Invalid CareerSync request." : "CareerSync request failed." }, { status });
 }
 
 function getErrorMessage(error: unknown) {

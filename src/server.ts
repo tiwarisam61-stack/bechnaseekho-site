@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { hostedCrmStagingEnabled } from "./lib/crm-hosted-staging.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -47,6 +48,20 @@ function isH3SwallowedErrorBody(body: string): boolean {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      if (process.env.CRM_HOSTED_STAGING === "true") {
+        const url = new URL(request.url);
+        const headers = { "X-Robots-Tag": "noindex, nofollow", "Cache-Control": "private, no-store" };
+        if (!hostedCrmStagingEnabled()) return new Response("Staging is unavailable.", { status: 503, headers });
+        if (url.pathname === "/") {
+          return new Response(null, { status: 302, headers: { ...headers, Location: "/crm/login" } });
+        }
+        const adminResumeCount = request.method === "GET" && url.pathname === "/api/careersync-jobs" &&
+          url.searchParams.toString() === "resource=resume-insights";
+        if (!adminResumeCount && url.pathname !== "/crm" && !url.pathname.startsWith("/crm/") &&
+          url.pathname !== "/api/careersync-crm") {
+          return new Response("Not found.", { status: 404, headers });
+        }
+      }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       return await normalizeCatastrophicSsrResponse(response);

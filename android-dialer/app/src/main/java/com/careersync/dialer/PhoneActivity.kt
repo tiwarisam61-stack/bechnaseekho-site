@@ -1,0 +1,160 @@
+package com.careersync.dialer
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.telecom.Call
+import android.telecom.TelecomManager
+import android.telecom.VideoProfile
+import android.telephony.PhoneNumberUtils
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+class PhoneActivity : Activity() {
+    private lateinit var root: LinearLayout
+    private lateinit var number: EditText
+    private var wasInCall = false
+    private var muted = false
+    private var speaker = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val scroll = ScrollView(this).apply { addView(root) }
+        scroll.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            view.setPadding(dp(20), insets.systemWindowInsetTop + dp(16), dp(20), insets.systemWindowInsetBottom + dp(16))
+            insets
+        }
+        setContentView(scroll)
+        number = EditText(this).apply {
+            hint = "Phone number"
+            inputType = InputType.TYPE_CLASS_PHONE
+        }
+        showIncomingNumber(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        showIncomingNumber(intent)
+        render()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CareerSyncInCallService.onUiChange = ::render
+        render()
+    }
+
+    override fun onPause() {
+        CareerSyncInCallService.onUiChange = null
+        super.onPause()
+    }
+
+    private fun showIncomingNumber(intent: Intent) {
+        if (intent.action == Intent.ACTION_DIAL && intent.data?.scheme == "tel")
+            number.setText(intent.data?.schemeSpecificPart.orEmpty())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun render() {
+        val service = CareerSyncInCallService.current
+        val call = CareerSyncInCallService.callsForUi.firstOrNull { it.state == Call.STATE_RINGING }
+            ?: CareerSyncInCallService.callsForUi.firstOrNull { it.state != Call.STATE_DISCONNECTED }
+        root.removeAllViews()
+        root.addView(TextView(this).apply {
+            text = "CareerSync Dialer"
+            textSize = 26f
+        })
+        if (call == null) {
+            if (wasInCall) { finish(); return }
+            (number.parent as? LinearLayout)?.removeView(number)
+            root.addView(number, LinearLayout.LayoutParams(-1, -2))
+            keypad { digit -> number.append(digit.toString()) }
+            addButton("Delete digit") {
+                val length = number.text.length
+                if (length > 0) number.text.delete(length - 1, length)
+            }
+            addButton("Call") {
+                val value = PhoneNumberUtils.stripSeparators(number.text.toString())
+                if (value.isBlank()) return@addButton
+                if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 200)
+                } else {
+                    getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", value, null), Bundle())
+                }
+            }
+            return
+        }
+        wasInCall = true
+        root.addView(TextView(this).apply {
+            text = call.details.handle?.schemeSpecificPart ?: "Unknown number"
+            textSize = 24f
+        })
+        root.addView(TextView(this).apply {
+            text = when (call.state) {
+                Call.STATE_RINGING -> "Incoming call"
+                Call.STATE_ACTIVE -> "On call"
+                Call.STATE_HOLDING -> "On hold"
+                else -> "Dialing"
+            }
+        })
+        if (call.state == Call.STATE_RINGING) {
+            addButton("Answer") { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
+            addButton("Decline") { call.reject(false, null) }
+            return
+        }
+        addButton("End call") { call.disconnect() }
+        addButton(if (muted) "Unmute" else "Mute") {
+            muted = !muted
+            service?.setMuted(muted)
+            render()
+        }
+        addButton(if (speaker) "Earpiece" else "Speaker") {
+            speaker = !speaker
+            service?.setAudioRoute(if (speaker) android.telecom.CallAudioState.ROUTE_SPEAKER else android.telecom.CallAudioState.ROUTE_WIRED_OR_EARPIECE)
+            render()
+        }
+        if (call.details.can(Call.Details.CAPABILITY_HOLD)) {
+            addButton(if (call.state == Call.STATE_HOLDING) "Resume call" else "Hold") {
+                if (call.state == Call.STATE_HOLDING) call.unhold() else call.hold()
+            }
+        }
+        if (call.state == Call.STATE_ACTIVE) keypad { digit ->
+            call.playDtmfTone(digit)
+            root.postDelayed({ call.stopDtmfTone() }, 150)
+        }
+    }
+
+    private fun keypad(action: (Char) -> Unit) {
+        for (row in listOf("123", "456", "789", "*0#")) {
+            val keys = LinearLayout(this)
+            for (digit in row) keys.addView(Button(this).apply {
+                text = digit.toString()
+                setOnClickListener { action(digit) }
+                if (digit == '0' && !wasInCall) setOnLongClickListener { number.append("+"); true }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            root.addView(keys, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    private fun addButton(label: String, action: (View) -> Unit) {
+        root.addView(Button(this).apply { text = label; setOnClickListener(action) }, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}

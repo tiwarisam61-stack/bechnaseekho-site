@@ -14,6 +14,12 @@ export type Database = {
   }
   public: {
     Tables: {
+      careersync_resume_access: {
+        Row: { application_id: string; approved: boolean; reviewed_by: string; reviewed_at: string }
+        Insert: { application_id: string; approved: boolean; reviewed_by: string; reviewed_at?: string }
+        Update: { approved?: boolean; reviewed_by?: string; reviewed_at?: string }
+        Relationships: []
+      }
       applications: {
         Row: {
           cover_letter: string | null
@@ -321,6 +327,46 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      careersync_review_resume: {
+        Args: { actor_uid: string; target_application: string; next_approval: boolean; review_note: string }
+        Returns: Database["public"]["Tables"]["applications"]["Row"][]
+      }
+      careersync_recruiter_resume: {
+        Args: { actor_uid: string; target_candidate: string; upload_path: string | null; resume_bucket: string }
+        Returns: Json
+      }
+      careersync_crm_resumes: {
+        Args: { actor_uid: string; target_candidate: string }
+        Returns: { object_path: string; created_at: string }[]
+      }
+      careersync_web_intake: {
+        Args: { event_kind: string; event_id: string; firebase_uid: string | null; profile: Json; resume_path?: string | null }
+        Returns: string | null
+      }
+      careersync_crm: {
+        Args: { actor_uid: string; operation: string; input?: Json }
+        Returns: Json
+      }
+      careersync_portal_lookup_contacts: {
+        Args: { actor_uid: string; candidate_id: string }
+        Returns: Json
+      }
+      careersync_portal_self: {
+        Args: { actor_uid: string; operation: string; input: Json }
+        Returns: Json
+      }
+      careersync_approve_dialer_sign_in: {
+        Args: { actor_uid: string; transfer_code: string; encrypted_session: string }
+        Returns: boolean
+      }
+      careersync_claim_dialer_sign_in: {
+        Args: { transfer_code: string }
+        Returns: string | null
+      }
+      careersync_actor: {
+        Args: { firebase_uid: string }
+        Returns: { profile_id: string; actor_role: string }[]
+      }
       is_free_email_provider: { Args: { _email: string }; Returns: boolean }
     }
     Enums: {

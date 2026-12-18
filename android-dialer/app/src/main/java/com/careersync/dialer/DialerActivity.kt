@@ -1,0 +1,994 @@
+package com.careersync.dialer
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.role.RoleManager
+import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.telecom.TelecomManager
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyManager
+import android.text.InputType
+import android.text.InputFilter
+import android.util.Base64
+import android.text.method.PasswordTransformationMethod
+import android.view.View
+import android.view.Gravity
+import android.view.WindowManager
+import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.security.SecureRandom
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.Executors
+
+class DialerActivity : Activity() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+    private val numberUri = Regex("tel:\\+91[6-9][0-9]{9}")
+    private lateinit var status: TextView
+    private lateinit var open: Button
+    private lateinit var reject: Button
+    private lateinit var messageAction: Button
+    private lateinit var followUpAction: Button
+    private lateinit var deviceHealth: TextView
+    private lateinit var pendingRequests: TextView
+    private lateinit var testConnection: Button
+    private lateinit var phoneMode: Button
+    private lateinit var phoneModeState: TextView
+    private lateinit var pair: Button
+    private lateinit var signInButton: Button
+    private lateinit var switchAccount: Button
+    private lateinit var pushStatus: TextView
+    private lateinit var enablePush: Button
+    private var idToken = ""
+    private var deviceKey = ""
+    private var commandId: String? = null
+    private var messageId: String? = null
+    private var messageChannel: String? = null
+    private var outcomeRequest: JSONObject? = null
+    private var requestFeedback: String? = null
+    private var foreground = false
+    private var busy = false
+    private var pendingPushToken: String? = null
+    private var registeredPushToken: String? = null
+    private data class DesktopRequest(val proof: String, val deadline: Long)
+    private var desktopRequest: DesktopRequest? = null
+    private var showPairing: ((String, String) -> Unit)? = null
+    private lateinit var renderConnection: (String?, Boolean) -> Unit
+    private lateinit var resetSession: (String) -> Unit
+    private var pairingPreference = ""
+    private var callObserver: PhoneStateListener? = null
+    private val base64Flags = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+    private val india = ZoneId.of("Asia/Kolkata")
+    private val syncClock = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH).withZone(india)
+
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!foreground) return
+            if (!busy && idToken.isEmpty()) desktopRequest?.let(::checkDesktopSignIn)
+            val pushToken = pendingPushToken
+            val reportKey = "sim:$pairingPreference"
+            val outcomeKey = "outcome:$pairingPreference"
+            val callReport = if (deviceKey.isEmpty()) null else getPreferences(MODE_PRIVATE)
+                .getString(reportKey, null)
+            val savedOutcome = if (deviceKey.isEmpty()) null else getPreferences(MODE_PRIVATE).getString(outcomeKey, null)
+            if (!busy && deviceKey.isNotEmpty()) execute({
+                val reported = callReport != null && runCatching {
+                    val report = JSONObject(callReport)
+                    crm("call_report", report.getString("command_id"), report).optString("state") == "recorded"
+                }.getOrDefault(false)
+                flushCallTelemetry()
+                val pushRegistered = pushToken != null && runCatching {
+                    crm("register_push", extra = JSONObject().put("fcm_token", pushToken))
+                }.isSuccess
+                val outcomeState = savedOutcome?.let { encoded ->
+                    val payload = JSONObject(encoded)
+                    try {
+                        val saved = crm("save_outcome", payload.getString("command_id"), payload)
+                        if (saved.optString("id").isNotBlank()) "Outcome saved to CRM." else null
+                    } catch (error: DialerError) {
+                        if (error.httpStatus == 400 || error.httpStatus == 403)
+                            "Outcome kept on this phone. Check the call reservation in the CRM."
+                        else null
+                    }
+                }
+                val pending = crm("poll").put("outcome_sync_feedback", outcomeState)
+                Triple(pending, pushRegistered, reported)
+            }, { (pending, pushRegistered, reported) ->
+                val id = pending.optString("id").ifBlank { null }
+                messageId = pending.optString("message_id").ifBlank { null }
+                messageChannel = pending.optString("message_channel").ifBlank { null }
+                val preferences = getPreferences(MODE_PRIVATE)
+                if (reported && preferences.getString(reportKey, null) == callReport) {
+                    preferences.edit().remove(reportKey).apply()
+                }
+                pending.optString("outcome_sync_feedback").takeIf { it.isNotBlank() }?.let {
+                    if (it == "Outcome saved to CRM." && preferences.getString(outcomeKey, null) == savedOutcome)
+                        preferences.edit().remove(outcomeKey).apply()
+                    requestFeedback = it
+                }
+                if (pushToken != null && pendingPushToken == pushToken) {
+                    pendingPushToken = null
+                    if (pushRegistered) registeredPushToken = pushToken
+                    pushStatus.text = if (pushRegistered) "Notifications registered" else "Notification registration failed. Tap Enable desktop notifications to retry."
+                }
+                if (id == null && commandId != null) requestFeedback = "Call request expired or was cancelled."
+                if (id != null) requestFeedback = null
+                commandId = id
+                outcomeRequest = pending.optJSONObject("outcome_request")
+                renderInbox(pending)
+                renderConnection("Phone Connected", true)
+                status.text = when {
+                    preferences.contains(outcomeKey) -> requestFeedback ?: "Call outcome waiting to sync"
+                    preferences.contains(reportKey) -> "Call details waiting to sync"
+                    id != null -> "Desktop requested a call"
+                    messageId != null -> "Desktop sent a message draft request"
+                    else -> requestFeedback ?: "Online · waiting for desktop"
+                }
+            }, onFailure = { error ->
+                if ((error as? DialerError)?.httpStatus == 403) {
+                    getPreferences(MODE_PRIVATE).edit().remove(pairingPreference).apply()
+                    deviceKey = ""
+                    commandId = null
+                    messageId = null
+                    messageChannel = null
+                    outcomeRequest = null
+                    pendingPushToken = null
+                    registeredPushToken = null
+                    pushStatus.text = ""
+                    renderConnection(null, false)
+                    status.text = "Phone pairing is no longer authorized. Generate a fresh desktop pairing code."
+                } else {
+                    renderConnection("Reconnecting…", false)
+                    deviceHealth.text = connectionChecks()
+                    status.text = (error.message ?: "Could not check the phone connection.") +
+                        if (callReport != null || savedOutcome != null) " Call updates are saved on this phone." else " Retrying…"
+                }
+            })
+            handler.postDelayed(this, if (BuildConfig.CRM_ENDPOINT.startsWith("https:")) 10_000L else 2500L)
+        }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            isFocusableInTouchMode = true
+            setBackgroundColor(0xffedf3ff.toInt())
+            if (Build.VERSION.SDK_INT >= 30) setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                view.setPadding(dp(16) + bars.left, dp(12) + bars.top, dp(16) + bars.right, dp(12) + bars.bottom)
+                insets
+            }
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        fun panel() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun LinearLayout.field(label: String, input: Int) =
+            EditText(this@DialerActivity).apply { hint = label; inputType = input; setSingleLine(true); addView(this) }
+        root.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(0xff10264b.toInt(), dp(18))
+            addView(ImageView(this@DialerActivity).apply {
+                setImageResource(R.drawable.bechnaseekho_logo)
+                contentDescription = "BechNaSeekho"
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = rounded(0xffffffff.toInt(), dp(12))
+                clipToOutline = true
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(TextView(this@DialerActivity).apply {
+                text = "CareerSync Dialer"
+                textSize = 22f
+                setTextColor(0xffffffff.toInt())
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(12), 0, 0, 0)
+            })
+        })
+        val login = panel()
+        val pairing = panel().apply { visibility = View.GONE }
+        val email = login.field("Recruiter email", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        val password = login.field("Password", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        email.setAutofillHints(View.AUTOFILL_HINT_USERNAME, View.AUTOFILL_HINT_EMAIL_ADDRESS)
+        password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
+        val reveal = CheckBox(this).apply {
+            text = "Show password"
+            setOnCheckedChangeListener { _, checked ->
+                password.transformationMethod = if (checked) null else PasswordTransformationMethod.getInstance()
+                password.setSelection(password.length())
+            }
+        }
+        val account = TextView(this).apply { gravity = Gravity.CENTER }
+        val connection = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 22f
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val code = pairing.field("Six-digit pairing code", InputType.TYPE_CLASS_NUMBER)
+        code.filters = arrayOf(InputFilter.LengthFilter(6))
+        val desktopSignIn = BuildConfig.DESKTOP_SIGN_IN
+        showPairing = { jwt, name ->
+            idToken = jwt
+            val payload = JSONObject(String(Base64.decode(jwt.split('.')[1], base64Flags), Charsets.UTF_8))
+            pairingPreference = "device:${payload.getString("sub")}"
+            deviceKey = getPreferences(MODE_PRIVATE).getString(pairingPreference, "").orEmpty()
+            account.text = "Signed in as $name"
+            login.visibility = View.GONE
+            pairing.visibility = View.VISIBLE
+            val savedPairing = deviceKey.isNotEmpty()
+            renderConnection(if (savedPairing) "Checking connection…" else null, false)
+            status.text = if (savedPairing) "" else "Generate a code in desktop Calling & Follow-ups, then enter it here."
+            if (savedPairing) {
+                refreshPushToken()
+                handler.removeCallbacks(poll)
+                handler.post(poll)
+            }
+        }
+        if (desktopSignIn) {
+            email.visibility = View.GONE
+            password.visibility = View.GONE
+            reveal.visibility = View.GONE
+        }
+        status = TextView(this).apply {
+            gravity = Gravity.CENTER
+            text = "Sign in with your recruiter account."
+        }
+        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        signInButton = Button(this).apply {
+            text = if (desktopSignIn) "Get desktop sign-in code" else "Sign in"
+            setOnClickListener {
+                if (desktopSignIn) {
+                    beginDesktopSignIn()
+                    return@setOnClickListener
+                }
+                val address = email.text.toString().trim().lowercase(Locale.ROOT)
+                val pass = password.text.toString()
+                if (address.isBlank() || pass.isEmpty()) {
+                    status.text = "Enter your recruiter email and password."
+                    return@setOnClickListener
+                }
+                password.text.clear()
+                reveal.isChecked = false
+                status.text = "Signing in…"
+                execute({
+                    val jwt = signIn(address, pass)
+                    verifiedRecruiter(jwt)
+                    jwt
+                }, { jwt ->
+                    showPairing?.invoke(jwt, address)
+                })
+            }
+        }
+        resetSession = { message ->
+                idToken = ""
+                deviceKey = ""
+                pairingPreference = ""
+                desktopRequest = null
+                commandId = null
+                messageId = null
+                messageChannel = null
+                outcomeRequest = null
+                requestFeedback = null
+                registeredPushToken = null
+                pendingPushToken = null
+                code.text.clear()
+                renderConnection(null, false)
+                pushStatus.text = ""
+                pairing.visibility = View.GONE
+                login.visibility = View.VISIBLE
+                status.text = message
+        }
+        switchAccount = Button(this).apply {
+            text = "Sign out"
+            setOnClickListener { resetSession("Sign in with your recruiter account.") }
+        }
+        phoneMode = Button(this).apply {
+            setOnClickListener { requestPhoneRole() }
+        }
+        phoneModeState = TextView(this).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val phoneSettings = Button(this).apply {
+            text = "Open default app settings"
+            setOnClickListener { openDefaultApps() }
+        }
+        pair = Button(this).apply {
+            text = "Pair phone"
+            setOnClickListener {
+                val pairingCode = code.text.toString().trim()
+                if (!Regex("[0-9]{6}").matches(pairingCode)) {
+                    status.text = "Enter the six-digit pairing code."
+                    return@setOnClickListener
+                }
+                status.text = "Pairing phone…"
+                execute({
+                    post(JSONObject().put("operation", "phase3_android_bind")
+                        .put("input", JSONObject().put("code", pairingCode)), idToken).getString("device_key")
+                }, { device ->
+                    deviceKey = device
+                    getPreferences(MODE_PRIVATE).edit().putString(pairingPreference, device).apply()
+                    registeredPushToken = null
+                    pendingPushToken = null
+                    code.text.clear()
+                    getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(code.windowToken, 0)
+                    root.requestFocus()
+                    status.text = ""
+                    renderConnection("Checking connection…", false)
+                    refreshPushToken()
+                    handler.removeCallbacks(poll)
+                    handler.post(poll)
+                })
+            }
+        }
+        open = Button(this).apply {
+            text = "Dial the call"
+            isEnabled = false
+            setOnClickListener {
+                commandId?.let(::dialSelectedRequest)
+            }
+        }
+        reject = Button(this).apply {
+            text = "Reject"
+            isEnabled = false
+            setOnClickListener {
+                commandId?.let(::rejectRequest)
+            }
+        }
+        messageAction = Button(this).apply {
+            setOnClickListener { messageId?.let(::openMessage) }
+        }
+        followUpAction = Button(this).apply {
+            text = "Log outcome or callback"
+            setOnClickListener { outcomeRequest?.let(::editOutcome) }
+        }
+        pendingRequests = TextView(this).apply {
+            textSize = 14f
+            setTextColor(0xff10264b.toInt())
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(0xffffffff.toInt(), dp(14))
+        }
+        deviceHealth = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(0xff355277.toInt())
+        }
+        testConnection = Button(this).apply {
+            text = "Test connection"
+            setOnClickListener {
+                execute({ crm("poll") }, { pending ->
+                    renderInbox(pending)
+                    status.text = "Connection test passed. This phone can reach the CRM."
+                })
+            }
+        }
+        for ((button, color) in listOf(
+            signInButton to 0xff2455cf.toInt(), pair to 0xff2455cf.toInt(),
+            open to 0xff1559ce.toInt(), reject to 0xffa02838.toInt(),
+            messageAction to 0xff08735a.toInt(), followUpAction to 0xff6945b5.toInt()
+        )) {
+            button.backgroundTintList = ColorStateList.valueOf(color)
+            button.setTextColor(0xffffffff.toInt())
+        }
+        login.addView(reveal)
+        login.addView(signInButton)
+        pairing.addView(account, 0)
+        pairing.addView(connection, 1)
+        pairing.addView(pair)
+        fields.addView(login)
+        fields.addView(pairing)
+        fields.addView(status)
+        pushStatus = TextView(this).apply { gravity = Gravity.CENTER }
+        enablePush = Button(this).apply {
+            text = "Enable desktop notifications"
+            isEnabled = false
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION)
+                } else refreshPushToken()
+            }
+        }
+        pairing.addView(deviceHealth)
+        pairing.addView(pendingRequests)
+        pairing.addView(open)
+        pairing.addView(reject)
+        pairing.addView(messageAction)
+        pairing.addView(followUpAction)
+        pairing.addView(testConnection)
+        pairing.addView(enablePush)
+        pairing.addView(pushStatus)
+        pairing.addView(switchAccount)
+        if (Build.VERSION.SDK_INT >= 29) {
+            pairing.addView(phoneModeState)
+            pairing.addView(phoneMode)
+            pairing.addView(phoneSettings)
+        }
+        renderConnection = { label, connected ->
+            if (connection.text.toString() != label.orEmpty()) connection.text = label.orEmpty()
+            connection.visibility = if (label == null) View.GONE else View.VISIBLE
+            code.visibility = if (label == null) View.VISIBLE else View.GONE
+            pair.visibility = code.visibility
+            enablePush.visibility = if (connected) View.VISIBLE else View.GONE
+            enablePush.isEnabled = connected
+            pushStatus.visibility = enablePush.visibility
+            deviceHealth.visibility = if (connected) View.VISIBLE else View.GONE
+            pendingRequests.visibility = deviceHealth.visibility
+            testConnection.visibility = deviceHealth.visibility
+            renderRequestActions()
+        }
+        renderConnection(null, false)
+        root.addView(ScrollView(this).apply { isFillViewport = true; addView(fields) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        root.requestFocus()
+    }
+
+    private fun beginDesktopSignIn() {
+        val proof = Base64.encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) }, base64Flags)
+        val code = MessageDigest.getInstance("SHA-256").digest(proof.toByteArray(Charsets.US_ASCII))
+            .take(8).joinToString("") { "%02X".format(Locale.ROOT, it.toInt() and 0xff) }
+            .chunked(4).joinToString("-")
+        desktopRequest = DesktopRequest(proof, SystemClock.elapsedRealtime() + 300_000)
+        status.text = "On desktop, open Calling & Follow-ups → Approve phone sign-in. Enter this code:\n\n$code\n\nKeep the Dialer open. This code expires in five minutes."
+    }
+
+    private fun checkDesktopSignIn(attempt: DesktopRequest) {
+        if (SystemClock.elapsedRealtime() >= attempt.deadline) {
+            desktopRequest = null
+            status.text = "Sign-in code expired. Get a new desktop sign-in code."
+            return
+        }
+        execute({
+            val reply = post(JSONObject().put("proof", attempt.proof), "", desktopClaim = true)
+            val jwt = reply.optString("idToken")
+            if (jwt.isBlank()) null else Pair(jwt, verifiedRecruiter(jwt))
+        }, { session ->
+            if (session != null && desktopRequest == attempt) {
+                desktopRequest = null
+                showPairing?.invoke(session.first, session.second)
+            }
+        }, onFailure = { error ->
+            desktopRequest = null
+            status.text = (error as? DialerError)?.message ?: "Could not finish desktop sign-in. Get a new code and retry."
+        })
+    }
+
+    private fun verifiedRecruiter(jwt: String): String {
+        val session = post(JSONObject().put("operation", "session").put("input", JSONObject()), jwt)
+        if (session.optString("role") != "recruiter") throw DialerError("Use an approved CRM recruiter account.")
+        return session.optString("label", "Recruiter")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showPhoneRole()
+        foreground = true
+        handler.post(poll)
+        refreshPushToken()
+    }
+
+    private fun showPhoneRole() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val enabled = getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+        phoneMode.text = if (enabled) "Default Phone mode enabled" else "Enable default Phone mode"
+        phoneMode.isEnabled = !enabled
+        phoneModeState.text = if (enabled) "CareerSync is your default Phone app."
+            else "Choose CareerSync Dialer as your Phone app to report connected talk time."
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestPhoneRole() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val roles = getSystemService(RoleManager::class.java)
+        if (roles?.isRoleHeld(RoleManager.ROLE_DIALER) == true) {
+            showPhoneRole()
+            return
+        }
+        if (roles?.isRoleAvailable(RoleManager.ROLE_DIALER) == true) {
+            try {
+                startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_DIALER), PHONE_ROLE_REQUEST)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Some devices expose the role only through Settings.
+            } catch (_: SecurityException) {
+                // Settings can still show policy or profile restrictions.
+            }
+        }
+        openDefaultApps()
+    }
+
+    private fun openDefaultApps() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            phoneModeState.text = "Open Settings → Apps → Default apps → Phone app."
+        } catch (_: SecurityException) {
+            phoneModeState.text = "Open Settings → Apps → Default apps → Phone app."
+        }
+    }
+
+    @Deprecated("Activity result callback for the Android Phone role request.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PHONE_ROLE_REQUEST) return
+        showPhoneRole()
+        if (resultCode != RESULT_OK && phoneMode.isEnabled) {
+            AlertDialog.Builder(this)
+                .setTitle("Default Phone mode is off")
+                .setMessage("Open Android settings and choose CareerSync Dialer under Phone app.")
+                .setPositiveButton("Open settings") { _, _ -> openDefaultApps() }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+    override fun onPause() { foreground = false; handler.removeCallbacks(poll); super.onPause() }
+    override fun onDestroy() { stopObservingCall(); worker.shutdownNow(); super.onDestroy() }
+
+    private fun dialSelectedRequest(id: String) {
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE), PHONE_PERMISSION)
+            return
+        }
+        if (callObserver != null || getPreferences(MODE_PRIVATE).contains("sim:$pairingPreference")) {
+            status.text = "Wait for the current call to finish and sync before dialing again."
+            return
+        }
+        val telecom = getSystemService(TelecomManager::class.java)
+        if (telecom == null || runCatching { telecom.isInCall }.getOrDefault(false)) {
+            status.text = "Finish any active phone call before dialing."
+            return
+        }
+        val lastDialKey = "last-dial:$pairingPreference"
+        val preferences = getPreferences(MODE_PRIVATE)
+        if (preferences.getString(lastDialKey, null) == id) {
+            finishRequest("This call request was already handed to Android.")
+            return
+        }
+        execute({ crm("redeem", id) }, { request ->
+            finishRequest("Request expired. Reopen the call from desktop.")
+            val uri = request.optString("uri")
+            if (!foreground || !numberUri.matches(uri) ||
+                !Instant.parse(request.getString("expires_at")).isAfter(Instant.now())) {
+                return@execute
+            }
+            val reportKey = "sim:$pairingPreference"
+            val dialedAt = Instant.now()
+            val tracked = telecom.defaultDialerPackage == packageName
+            if (!preferences.edit().putString(lastDialKey, id).commit()) {
+                execute({ crm("failed", id) }, { finishRequest("Could not safely save the call request.") })
+                return@execute
+            }
+            if (!tracked) observeCall(reportKey, id, dialedAt)
+            val extras = if (tracked) CareerSyncInCallService.prepare(id, uri, dialedAt, deviceKey, idToken)
+                else Bundle()
+            val result = runCatching { telecom.placeCall(Uri.parse(uri), extras) }
+            if (result.isFailure) {
+                CareerSyncInCallService.cancel(id)
+                stopObservingCall()
+                execute({ crm("failed", id) }, { finishRequest("Android could not place the SIM call.") })
+                return@execute
+            }
+            saveCallReport(reportKey, id, dialedAt)
+            finishRequest(if (tracked) "SIM call requested. Waiting for Android call status."
+                else "SIM call requested. Set CareerSync Dialer as the default Phone app to capture talk time.")
+            if (tracked) startActivity(Intent(this, PhoneActivity::class.java))
+        })
+    }
+
+    private fun saveCallReport(key: String, id: String, dialedAt: Instant, endedAt: Instant? = null) {
+        val report = JSONObject().put("command_id", id).put("dialed_at", dialedAt.toString())
+        if (endedAt != null) report.put("disconnected_at", endedAt.toString())
+        getPreferences(MODE_PRIVATE).edit().putString(key, report.toString()).apply()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun observeCall(reportKey: String, id: String, dialedAt: Instant) {
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
+        val telephony = getSystemService(TelephonyManager::class.java) ?: return
+        val listener = object : PhoneStateListener() {
+            private var observedOffHook = false
+            override fun onCallStateChanged(state: Int, ignoredNumber: String?) {
+                if (callObserver !== this) return
+                if (state == TelephonyManager.CALL_STATE_OFFHOOK) observedOffHook = true
+                if (state == TelephonyManager.CALL_STATE_IDLE && observedOffHook) {
+                    saveCallReport(reportKey, id, dialedAt, Instant.now())
+                    stopObservingCall()
+                }
+            }
+        }
+        callObserver = listener
+        if (runCatching { telephony.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }.isFailure) {
+            stopObservingCall()
+            return
+        }
+        handler.postDelayed({ if (callObserver === listener) stopObservingCall() }, 7_200_000)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stopObservingCall() {
+        val listener = callObserver ?: return
+        callObserver = null
+        runCatching {
+            getSystemService(TelephonyManager::class.java)?.listen(listener, PhoneStateListener.LISTEN_NONE)
+        }
+    }
+
+    private fun rejectRequest(id: String) {
+        execute({ crm("reject", id) }, { result ->
+            finishRequest(if (result.optString("state") == "rejected") "Call request rejected."
+                else "Call request is no longer available.")
+        })
+    }
+
+    private fun openMessage(id: String) {
+        execute({ crm("open_message", id) }, { target ->
+            messageId = null
+            messageChannel = null
+            renderRequestActions()
+            val channel = target.optString("channel")
+            val uri = target.optString("uri")
+            if (!foreground || channel !in listOf("sms", "whatsapp") || !numberUri.matches(uri) ||
+                !Instant.parse(target.getString("expires_at")).isAfter(Instant.now())) {
+                status.text = "The message request expired. Ask for a fresh request from desktop."
+                return@execute
+            }
+            val number = uri.removePrefix("tel:")
+            val draft = target.optString("message_text").take(500)
+            try {
+                if (channel == "sms") {
+                    startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
+                        .putExtra("sms_body", draft))
+                } else {
+                    val address = Uri.Builder().scheme("whatsapp").authority("send")
+                        .appendQueryParameter("phone", number.removePrefix("+"))
+                        .appendQueryParameter("text", draft).build()
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, address).setPackage("com.whatsapp"))
+                    } catch (_: ActivityNotFoundException) {
+                        startActivity(Intent(Intent.ACTION_VIEW, address).setPackage("com.whatsapp.w4b"))
+                    }
+                }
+            } catch (_: ActivityNotFoundException) {
+                status.text = if (channel == "sms") "No SMS app is available." else "Install WhatsApp or WhatsApp Business to open this chat."
+            }
+        })
+    }
+
+    private fun finishRequest(message: String) {
+        commandId = null
+        requestFeedback = message
+        status.text = message
+        renderRequestActions()
+    }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radius.toFloat()
+    }
+
+    private fun flushCallTelemetry() {
+        val outbox = CareerSyncInCallService.telemetryOutbox(this)
+        val prefix = "$deviceKey:"
+        for ((key, value) in outbox.all) {
+            if (!key.startsWith(prefix) || value !is String) continue
+            runCatching {
+                val payload = JSONObject(value)
+                if (post(payload, idToken).optString("state") == "recorded") {
+                    CareerSyncInCallService.ackTelemetry(outbox, key, value)
+                }
+            }
+        }
+    }
+
+    private fun connectionChecks(): String {
+        val network = getSystemService(ConnectivityManager::class.java)
+        val validated = network?.getNetworkCapabilities(network.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val notifications = getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+        val canDial = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val defaultPhone = getSystemService(TelecomManager::class.java)?.defaultDialerPackage == packageName
+        return listOf(
+            if (validated) "Internet available" else "Internet connection unverified",
+            if (deviceKey.isNotEmpty()) "Pairing saved" else "Phone unpaired",
+            if (notifications) "Notifications allowed" else "Notifications off",
+            if (canDial) "Call permission allowed" else "Call permission needed",
+            if (defaultPhone) "Live call tracking enabled" else "Default Phone role needed for live tracking",
+        ).joinToString(" · ")
+    }
+
+    private fun renderInbox(data: JSONObject) {
+        val rows = data.optJSONArray("pending")
+        val lines = (0 until (rows?.length() ?: 0)).mapNotNull { index ->
+            val row = rows?.optJSONObject(index) ?: return@mapNotNull null
+            val action = when (row.optString("kind")) {
+                "call" -> "Call"
+                "sms" -> "SMS draft"
+                "whatsapp" -> "WhatsApp draft"
+                else -> return@mapNotNull null
+            }
+            val expiry = runCatching { syncClock.format(Instant.parse(row.getString("expires_at"))) }.getOrNull()
+            "${row.optString("candidate_code")} · $action" + (expiry?.let { " · expires $it IST" } ?: "")
+        }
+        pendingRequests.text = "Pending requests\n" + if (lines.isEmpty()) "No requests waiting" else lines.joinToString("\n")
+        val lastSync = runCatching { syncClock.format(Instant.parse(data.getString("checked_at"))) }.getOrNull()
+        deviceHealth.text = listOfNotNull(
+            lastSync?.let { "Last sync $it IST" },
+            connectionChecks()
+        ).joinToString(" · ")
+    }
+
+    private fun editOutcome(request: JSONObject) {
+        if (busy || callObserver != null) return
+        val options = arrayOf("Answered", "No answer", "Busy", "Wrong number", "Set callback")
+        val values = arrayOf("Answered", "Not Answered", "Busy", "Wrong Number", "Callback Requested")
+        AlertDialog.Builder(this)
+            .setTitle("Call outcome · ${request.optString("candidate_code")}")
+            .setItems(options) { _, choice ->
+                val payload = JSONObject().put("command_id", request.getString("id")).put("outcome", values[choice])
+                if (choice == options.lastIndex) selectCallback(payload) else addOutcomeNote(payload)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun selectCallback(payload: JSONObject) {
+        val today = LocalDate.now(india)
+        val deviceZone = ZoneId.systemDefault()
+        val picker = DatePickerDialog(this, { _, year, month, day ->
+            val selected = LocalDate.of(year, month + 1, day)
+            TimePickerDialog(this, { _, hour, minute ->
+                val time = LocalTime.of(hour, minute)
+                if (time < LocalTime.of(9, 30) || time > LocalTime.of(19, 0) ||
+                    !selected.atTime(time).atZone(india).toInstant().isAfter(Instant.now())) {
+                    status.text = "Choose a future callback time from 9:30 AM to 7:00 PM IST."
+                } else {
+                    payload.put("date", selected.toString())
+                        .put("time", time.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)))
+                    addOutcomeNote(payload)
+                }
+            }, 9, 30, false).apply { setTitle("Callback time (IST)") }.show()
+        }, today.year, today.monthValue - 1, today.dayOfMonth)
+        picker.datePicker.minDate = today.atStartOfDay(deviceZone).toInstant().toEpochMilli()
+        picker.datePicker.maxDate = today.plusYears(1).atStartOfDay(deviceZone).toInstant().toEpochMilli()
+        picker.setTitle("Callback date (IST)")
+        picker.show()
+    }
+
+    private fun addOutcomeNote(payload: JSONObject) {
+        val notes = EditText(this).apply {
+            hint = "Optional note"
+            filters = arrayOf(InputFilter.LengthFilter(1000))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Save call outcome")
+            .setView(notes)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                if (pairingPreference.isBlank()) return@setPositiveButton
+                payload.put("notes", notes.text.toString())
+                getPreferences(MODE_PRIVATE).edit().putString("outcome:$pairingPreference", payload.toString()).apply()
+                status.text = "Call outcome waiting to sync"
+                renderRequestActions()
+                handler.removeCallbacks(poll)
+                handler.post(poll)
+            }
+            .show()
+    }
+
+    private fun renderRequestActions() {
+        val pending = commandId != null
+        open.visibility = if (pending) View.VISIBLE else View.GONE
+        reject.visibility = open.visibility
+        open.isEnabled = pending && !busy
+        reject.isEnabled = open.isEnabled
+        messageAction.text = if (messageChannel == "whatsapp") "Open WhatsApp draft" else "Open SMS draft"
+        messageAction.visibility = if (messageId != null) View.VISIBLE else View.GONE
+        messageAction.isEnabled = messageId != null && !busy
+        val awaitingOutcome = outcomeRequest != null &&
+            !getPreferences(MODE_PRIVATE).contains("outcome:$pairingPreference")
+        followUpAction.visibility = if (awaitingOutcome && callObserver == null) View.VISIBLE else View.GONE
+        followUpAction.isEnabled = followUpAction.visibility == View.VISIBLE && !busy
+        testConnection.isEnabled = !busy
+    }
+
+    private fun <T> execute(task: () -> T, success: (T) -> Unit) = execute(task, success, null)
+
+    private fun <T> execute(task: () -> T, success: (T) -> Unit, onFailure: ((Throwable) -> Unit)?) {
+        if (busy) return
+        busy = true
+        renderRequestActions()
+        pair.isEnabled = false
+        signInButton.isEnabled = false
+        switchAccount.isEnabled = false
+        worker.execute {
+            val result = runCatching(task)
+            handler.post {
+                if (isDestroyed) return@post
+                busy = false
+                renderRequestActions()
+                pair.isEnabled = true
+                signInButton.isEnabled = true
+                switchAccount.isEnabled = true
+                result.fold(success) {
+                    if (idToken.isNotEmpty() && (it as? DialerError)?.httpStatus == 401) resetSession(it.message)
+                    else if (onFailure != null) onFailure(it)
+                    else status.text = if (it is DialerError) it.message else "The dialer could not complete the request. Try again."
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == NOTIFICATION_PERMISSION) refreshPushToken()
+        if (requestCode == PHONE_PERMISSION) {
+            status.text = if (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED)
+                "Phone permission enabled. Tap Dial the call."
+            else "Allow phone permission to place SIM calls."
+        }
+    }
+
+    private fun refreshPushToken() {
+        if (deviceKey.isEmpty()) return
+        if (stagingFirebase() == null) {
+            pushStatus.text = "Staging notification configuration is missing."
+            return
+        }
+        val notifications = getSystemService(NotificationManager::class.java)
+        if (!notifications.areNotificationsEnabled()) {
+            pushStatus.text = "Allow notifications to receive requests while the app is in the background."
+            return
+        }
+        notifications.createNotificationChannel(NotificationChannel(
+            "staging_dial_requests", "Staging dial requests", NotificationManager.IMPORTANCE_HIGH
+        ))
+        val pairedDevice = deviceKey
+        FirebaseMessaging.getInstance().token.addOnCompleteListener(this) { task ->
+            if (deviceKey != pairedDevice) return@addOnCompleteListener
+            if (!task.isSuccessful) {
+                pushStatus.text = "Firebase notifications could not register. Foreground polling is available."
+            } else if (registeredPushToken != task.result) {
+                pendingPushToken = task.result
+            }
+        }
+    }
+
+    private fun stagingFirebase(): FirebaseApp? = FirebaseApp.getApps(this).firstOrNull {
+        it.name == FirebaseApp.DEFAULT_APP_NAME && it.options.projectId == "careersync-crm-staging"
+    }
+
+    private fun signIn(email: String, password: String): String {
+        val app = stagingFirebase() ?: throw DialerError("This APK is missing its staging configuration.")
+        val authKey = app.options.apiKey
+        val endpoint = Uri.parse("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
+            .buildUpon().appendQueryParameter("key", authKey).build()
+        val connection = URL(endpoint.toString()).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 8000
+            connection.readTimeout = 12000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            val payload = JSONObject().put("email", email).put("password", password).put("returnSecureToken", true)
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val responseStatus = connection.responseCode
+            if (responseStatus != 200) {
+                val reason = connection.errorStream?.bufferedReader()?.use { reader ->
+                    runCatching { JSONObject(reader.readText()).optJSONObject("error")?.optString("message") }.getOrNull()
+                }?.substringBefore(" : ")
+                throw DialerError(when (reason) {
+                    "INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "EMAIL_NOT_FOUND", "INVALID_EMAIL" ->
+                        "Firebase did not accept this email or password. Check both and try again."
+                    "USER_DISABLED" -> "This recruiter account is disabled. Contact your CRM administrator."
+                    "TOO_MANY_ATTEMPTS_TRY_LATER" -> "Firebase temporarily limited sign-in attempts. Try again later."
+                    else -> "Firebase sign-in failed (HTTP $responseStatus). Contact your CRM administrator."
+                })
+            }
+            val token = connection.inputStream.bufferedReader().use { JSONObject(it.readText()).optString("idToken") }
+            if (token.isEmpty()) throw DialerError("Firebase did not return a sign-in session.")
+            return token
+        } catch (error: IOException) {
+            throw DialerError("Unable to reach Firebase. Check your internet connection and try again.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun crm(action: String, commandId: String? = null, extra: JSONObject = JSONObject()): JSONObject {
+        val input = extra.put("device_key", deviceKey)
+        if (commandId != null) input.put("command_id", commandId)
+        return post(JSONObject().put("operation", "phase3_android_" + action).put("input", input), idToken)
+    }
+
+    private fun post(body: JSONObject, token: String, desktopClaim: Boolean = false): JSONObject {
+        val connection = URL(BuildConfig.CRM_ENDPOINT).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 4000
+            connection.readTimeout = 5000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            if (desktopClaim) connection.setRequestProperty("X-CareerSync-Desktop-Sign-In", "claim")
+            else connection.setRequestProperty("Authorization", "Bearer " + token)
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            if (status != 200) {
+                val message = when {
+                    status == 401 -> "Staging rejected the Firebase session. Sign in again with the staging account."
+                    status == 403 && body.optString("operation") == "session" ->
+                        "This account does not have approved CRM recruiter access. Contact your CRM administrator."
+                    status == 403 && body.optString("operation") == "phase3_android_bind" ->
+                        "Pairing was rejected. Generate a fresh desktop code and use the same approved recruiter account."
+                    status == 403 -> "Staging rejected the device or call request. Check the desktop pairing status."
+                    else -> "The staging CRM returned an error (HTTP $status). Try again."
+                }
+                throw DialerError(message, status)
+            }
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
+            return if (response.trim() == "null") JSONObject() else JSONObject(response)
+        } catch (error: IOException) {
+            val hint = if (BuildConfig.CRM_ENDPOINT.startsWith("https:")) "Check your internet connection."
+                else "Check ADB reverse for port 5194 on this phone."
+            throw DialerError("Could not reach staging. $hint")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private class DialerError(override val message: String, val httpStatus: Int? = null) : RuntimeException(message)
+
+    companion object {
+        private const val NOTIFICATION_PERMISSION = 100
+        private const val PHONE_PERMISSION = 101
+        private const val PHONE_ROLE_REQUEST = 102
+    }
+}
+

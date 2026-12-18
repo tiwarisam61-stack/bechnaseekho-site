@@ -1,0 +1,17 @@
+{
+  "ownership": {"north fixture": "recruiter"},
+  "sources": [
+    {"kind":"backend","label":"backend_fixture","rows":[
+      {"name":"Synthetic Backend","account_id":"fixture-a","phone":"09876543210","application_ids":["fixture-application"],"resume_path":"fixture-resume"},
+      {"name":"Synthetic Separate","email":"separate@example.invalid"}
+    ]},
+    {"kind":"external","label":"external_fixture","rows":[
+      {"name":"Synthetic Duplicate","phone":"+91 98765 43210","email":"overlap@example.invalid","contact_status":"Do Not Call"},
+      {"name":"Synthetic Invalid","phone":"123"}
+    ]},
+    {"kind":"sheet","label":"recruiter_sheet_fixture","rows":[
+      {"name":"Synthetic Sheet Overlap","email":"Overlap@example.invalid","recruiter":"unmapped fixture"},
+      {"name":"Synthetic Reviewed Owner","email":"owner@example.invalid","recruiter":"north fixture","contact_status":"Busy"}
+    ]}
+  ]
+}

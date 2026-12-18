@@ -1,3 +1,29 @@
+import { getFirebaseSession } from "@/lib/firebase-auth";
+import type { PortalProfile } from "@/lib/candidate-portal-profile";
+
+async function careerSyncFetch(input: string, init?: RequestInit) {
+  if (!input.startsWith("/api/careersync-jobs")) return fetch(input, init);
+  const { data: { session } } = await getFirebaseSession();
+  const headers = new Headers(init?.headers);
+  if (session?.access_token) headers.set("Authorization", `Bearer ${session.access_token}`);
+  return fetch(input, { ...init, headers });
+}
+
+export class CandidatePortalProfileError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+export async function candidatePortalProfile(update?: { revision: number; fields: PortalProfile }) {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "portal_profile", operation: update ? "save" : "read", ...update }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new CandidatePortalProfileError(result.error ?? "Shared profile is unavailable.", response.status);
+  return result as { fields: PortalProfile; revision: number; updated_at: string | null };
+}
+
 import type { DemoApplicationRecord, DemoJobRecord, DemoRole } from "@/lib/careersync-demo";
 
 export type SharedJobInput = {
@@ -79,7 +105,7 @@ export async function fetchSharedCareerSyncJobs(input: {
   });
   if (input.email) params.set("email", input.email);
 
-  const response = await fetch(`/api/careersync-jobs?${params.toString()}`);
+  const response = await careerSyncFetch(`/api/careersync-jobs?${params.toString()}`);
   const body = (await response.json().catch(() => null)) as { jobs?: DemoJobRecord[]; error?: string } | null;
   if (!response.ok) throw new Error(body?.error || "Could not load shared jobs.");
   return body?.jobs ?? [];
@@ -104,7 +130,7 @@ export async function fetchSharedCareerSyncApplications(input: {
   });
   if (input.email) params.set("email", input.email);
 
-  const response = await fetch(`/api/careersync-jobs?${params.toString()}`);
+  const response = await careerSyncFetch(`/api/careersync-jobs?${params.toString()}`);
   const body = (await response.json().catch(() => null)) as { applications?: DemoApplicationRecord[]; error?: string } | null;
   if (!response.ok) throw new Error(body?.error || "Could not load shared applications.");
   return body?.applications ?? [];
@@ -122,7 +148,7 @@ export async function fetchSharedCareerSyncResumeInsights(input: {
   });
   if (input.email) params.set("email", input.email);
 
-  const response = await fetch(`/api/careersync-jobs?${params.toString()}`);
+  const response = await careerSyncFetch(`/api/careersync-jobs?${params.toString()}`);
   const body = (await response.json().catch(() => null)) as {
     resumeInsights?: {
       bucket: string;
@@ -153,7 +179,7 @@ export async function fetchSharedCareerSyncResumeInsights(input: {
 }
 
 export async function persistSharedCareerSyncApplication(input: SharedApplicationInput) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "application", ...input }),
@@ -176,7 +202,7 @@ export async function uploadSharedCareerSyncResume(input: { userId: string; file
   if (input.candidateLastRole) formData.set("candidateLastRole", input.candidateLastRole);
   if (input.source) formData.set("source", input.source);
 
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "POST",
     body: formData,
   });
@@ -204,7 +230,7 @@ export function getSharedResumeUploadUserId(source = "resume-upload") {
 }
 
 export async function parseSharedCareerSyncResume(input: { text: string; fileName?: string }): Promise<SharedResumeParseResult | null> {
-  const response = await fetch("/api/careersync-resume-parse", {
+  const response = await careerSyncFetch("/api/careersync-resume-parse", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -218,7 +244,7 @@ export async function updateSharedCareerSyncApplicationStatus(input: {
   applicationId: string;
   status: string;
 }) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "application-status", ...input }),
@@ -233,7 +259,7 @@ export async function requestSharedCareerSyncProfileUnlock(input: {
   requestedBy?: string | null;
   note?: string | null;
 }) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "application-unlock-request", ...input }),
@@ -251,7 +277,7 @@ export async function requestSharedCareerSyncDatabaseProfileUnlock(input: {
   requesterEmail?: string | null;
   note?: string | null;
 }) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "database-profile-unlock-request", ...input }),
@@ -267,7 +293,7 @@ export async function reviewSharedCareerSyncProfileUnlock(input: {
   reviewedBy?: string | null;
   note?: string | null;
 }) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "application-unlock-review", ...input }),
@@ -278,7 +304,7 @@ export async function reviewSharedCareerSyncProfileUnlock(input: {
 }
 
 export async function repairSharedCareerSyncApplications(applications: DemoApplicationRecord[]) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "repair-applications", applications }),
@@ -298,7 +324,7 @@ export async function repairSharedCareerSyncApplications(applications: DemoAppli
 }
 
 export async function persistSharedCareerSyncJob(input: SharedJobInput) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -309,7 +335,7 @@ export async function persistSharedCareerSyncJob(input: SharedJobInput) {
 }
 
 export async function updateSharedCareerSyncJob(input: SharedJobInput & { jobId: string }) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -324,7 +350,7 @@ export async function reviewSharedCareerSyncJob(input: {
   status: DemoJobRecord["status"];
   reviewedBy?: string | null;
 }) {
-  const response = await fetch("/api/careersync-jobs", {
+  const response = await careerSyncFetch("/api/careersync-jobs", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -332,4 +358,12 @@ export async function reviewSharedCareerSyncJob(input: {
   const body = (await response.json().catch(() => null)) as { job?: DemoJobRecord; error?: string } | null;
   if (!response.ok) throw new Error(body?.error || "Could not update shared job.");
   return body?.job ?? null;
+}
+
+export async function fetchCareerSyncResumeDownload(path: string) {
+  const params = new URLSearchParams({ resource: "resume-download", path });
+  const response = await careerSyncFetch("/api/careersync-jobs?" + params);
+  if (!response.ok) throw new Error("Resume download is unavailable.");
+  const data = await response.json();
+  return data.url as string;
 }

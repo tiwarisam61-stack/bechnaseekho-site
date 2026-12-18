@@ -49,6 +49,9 @@ import type { DemoUserRecord } from "@/lib/careersync-demo";
 import { signOut } from "@/services/platform/auth-service";
 import { notifyAdminWhatsAppSilently } from "@/lib/admin-whatsapp-notify";
 import {
+    candidatePortalProfile,
+    CandidatePortalProfileError,
+    fetchCareerSyncResumeDownload,
     fetchPublicCareerSyncJobs,
     fetchSharedCareerSyncApplications,
     fetchSharedCareerSyncJobs,
@@ -63,6 +66,7 @@ import {
     parseSharedCareerSyncResume,
     type SharedResumeParseResult,
 } from "@/lib/careersync-jobs-api";
+import { candidateProfileCompletion, isFresher, portalProfilePatch } from "@/lib/candidate-portal-profile";
 import { getRoleLabel } from "@/lib/careersync-rbac";
 import { fallbackCareerSyncMatch } from "@/lib/careersync-match";
 import { buildJobSheetPayload, submitToGoogleSheet } from "@/lib/google-sheet-submit";
@@ -252,7 +256,7 @@ export function CareerSyncWorkspaceShell() {
                             ) : (
                                 <Link
                                     key={item.label}
-                                    to={item.href}
+                                    to={item.href === "/post-job" ? item.href : "/careersync"}
                                     className="rounded-full bg-white px-3 py-2 text-xs font-semibold text-slate-600 ring-1 ring-slate-100 transition hover:bg-slate-50 hover:text-slate-900"
                                 >
                                     {item.label}
@@ -683,7 +687,7 @@ function AdminWorkspace({ userId, snapshot }: { userId: string; snapshot: Return
                                     </div>
                                 </div>
                                 <div className="mt-3 flex flex-wrap gap-2">
-                                    {application.resume_url ? <a href={application.resume_url} target="_blank" rel="noopener" className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-[#171B2B] ring-1 ring-emerald-100">Resume</a> : null}
+                                    {(application.resume_path || application.resume_url) ? <a href={application.resume_path ? getAdminResumeDownloadUrl(application.resume_path) : application.resume_url ?? undefined} onClick={handleResumeClick} target="_blank" rel="noopener" className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-[#171B2B] ring-1 ring-emerald-100">Resume</a> : null}
                                     <a href={`mailto:${application.email}`} className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-[#1A2FAE] ring-1 ring-emerald-100">Email</a>
                                     {getUnlockStatus(application) !== "approved" && (
                                         <>
@@ -921,6 +925,7 @@ function AdminWorkspace({ userId, snapshot }: { userId: string; snapshot: Return
                                             {entry.downloadUrl ? (
                                                 <a
                                                     href={entry.downloadUrl}
+                                                    onClick={handleResumeClick}
                                                     download={entry.fileName}
                                                     target="_blank"
                                                     rel="noreferrer"
@@ -938,6 +943,7 @@ function AdminWorkspace({ userId, snapshot }: { userId: string; snapshot: Return
                                             {entry.downloadUrl ? (
                                                 <a
                                                     href={entry.downloadUrl}
+                                                    onClick={handleResumeClick}
                                                     download={entry.fileName}
                                                     target="_blank"
                                                     rel="noreferrer"
@@ -1206,6 +1212,7 @@ type CandidateProfileDetails = {
     phone: string;
     city: string;
     experience: string;
+    qualification?: string;
     currentlyWorking: string;
     currentCompany: string;
     workingSince: string;
@@ -2345,7 +2352,7 @@ function getStorageOnlyResumeLog(
                 uploadedAt: file.uploadedAt || new Date(0).toISOString(),
                 status: file.size ? `${formatBytes(file.size)} stored` : "stored",
                 path: file.path,
-                downloadUrl: file.downloadUrl || getAdminResumeDownloadUrl(file.path, file.originalFileName || file.fileName),
+                downloadUrl: getAdminResumeDownloadUrl(file.path, file.originalFileName || file.fileName),
                 city: file.candidateCity,
                 experience: file.candidateExperience,
                 lastRole: file.candidateLastRole,
@@ -2377,6 +2384,18 @@ function getStoredCandidateName(
     if (application?.candidateName?.trim()) return application.candidateName.trim();
     const fromFileName = humanizeResumeStorageName(file.originalFileName || file.fileName);
     return fromFileName || "Candidate name not saved";
+}
+
+function handleResumeClick(event: React.MouseEvent<HTMLAnchorElement>) {
+    const url = new URL(event.currentTarget.href);
+    if (url.origin !== window.location.origin || url.pathname !== "/api/careersync-jobs"
+        || url.searchParams.get("resource") !== "resume-download") return;
+    event.preventDefault();
+    const path = url.searchParams.get("path");
+    if (!path) return;
+    void fetchCareerSyncResumeDownload(path)
+        .then((downloadUrl) => window.location.assign(downloadUrl))
+        .catch(() => toast.error("Resume download is unavailable."));
 }
 
 function getAdminResumeDownloadUrl(path: string, fileName?: string | null) {
@@ -3321,8 +3340,8 @@ function RecruiterCandidateCard({
                                 <ActionButton tone="neutral" onClick={() => onOpen?.(application)}>Details</ActionButton>
                                 {!locked && application.phone && <a href={`tel:${application.phone}`} className="rounded-full bg-[#0F1424] px-3 py-1.5 text-xs font-black text-white">Call</a>}
                                 {!locked && whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noopener" className="rounded-full bg-[#DBF3E5] px-3 py-1.5 text-xs font-black text-[#1C7A48]">WhatsApp</a>}
-                                {application.resume_url && !locked ? (
-                                    <a href={application.resume_url} target="_blank" rel="noopener" className="rounded-full bg-[#F6F5F1] px-3 py-1.5 text-xs font-black text-[#171B2B] ring-1 ring-[#E4E2DA] transition hover:bg-white">Resume</a>
+                                {(application.resume_path || application.resume_url) && !locked ? (
+                                    <a href={application.resume_path ? getAdminResumeDownloadUrl(application.resume_path) : application.resume_url ?? undefined} onClick={handleResumeClick} target="_blank" rel="noopener" className="rounded-full bg-[#F6F5F1] px-3 py-1.5 text-xs font-black text-[#171B2B] ring-1 ring-[#E4E2DA] transition hover:bg-white">Resume</a>
                                 ) : (
                                     <span className="inline-flex items-center gap-1 rounded-full bg-[#EEEDE7] px-3 py-1.5 text-xs font-black text-[#5B6172]">
                                         {locked ? <LockKeyhole className="h-3.5 w-3.5" /> : null}
@@ -3479,13 +3498,13 @@ function CandidateDetailDrawer({
                                     {unlockRequested ? "Unblock request sent" : "Request for unblock the profile"}
                                 </button>
                             </div>
-                        ) : application.resume_url ? (
+                        ) : application.resume_path || application.resume_url ? (
                             <div className="mt-3 flex flex-wrap gap-2">
-                                <a href={application.resume_url} target="_blank" rel="noopener" className="inline-flex items-center gap-1.5 rounded-full bg-[#DCE1FF] px-3 py-2 text-xs font-black text-[#1A2FAE]">
+                                <a href={application.resume_path ? getAdminResumeDownloadUrl(application.resume_path) : application.resume_url ?? undefined} onClick={handleResumeClick} target="_blank" rel="noopener" className="inline-flex items-center gap-1.5 rounded-full bg-[#DCE1FF] px-3 py-2 text-xs font-black text-[#1A2FAE]">
                                     <Eye className="h-3.5 w-3.5" />
                                     View resume
                                 </a>
-                                <a href={application.resume_url} download className="inline-flex items-center gap-1.5 rounded-full bg-[#F6F5F1] px-3 py-2 text-xs font-black text-[#171B2B] ring-1 ring-[#E4E2DA]">
+                                <a href={application.resume_path ? getAdminResumeDownloadUrl(application.resume_path) : application.resume_url ?? undefined} onClick={handleResumeClick} download className="inline-flex items-center gap-1.5 rounded-full bg-[#F6F5F1] px-3 py-2 text-xs font-black text-[#171B2B] ring-1 ring-[#E4E2DA]">
                                     <Download className="h-3.5 w-3.5" />
                                     Download
                                 </a>
@@ -3832,8 +3851,25 @@ function CandidateWorkspace({ userId, snapshot, activeSection }: { userId: strin
     const [candidateProfileDraft, setCandidateProfileDraft] = useState<CandidateProfileDetails>(candidateProfileDefaults);
     const [candidateProfileSaved, setCandidateProfileSaved] = useState<CandidateProfileDetails>(candidateProfileDefaults);
     const [candidateProfileEditing, setCandidateProfileEditing] = useState(false);
+    const hostedProfile = import.meta.env.VITE_CRM_HOSTED_STAGING === "true";
+    const [sharedProfile, setSharedProfile] = useState<Awaited<ReturnType<typeof candidatePortalProfile>> | null>();
+    const [sharedBusy, setSharedBusy] = useState(false);
     const [candidateResumeUploading, setCandidateResumeUploading] = useState(false);
     const [candidateResumeUploadMessage, setCandidateResumeUploadMessage] = useState("");
+    useEffect(() => {
+        if (!hostedProfile) return;
+        let active = true;
+        setSharedProfile(undefined);
+        void candidatePortalProfile().then(
+            (profile) => { if (active) setSharedProfile(profile); },
+            (error: unknown) => {
+                if (!active) return;
+                if (error instanceof CandidatePortalProfileError && error.status === 403) setSharedProfile(null);
+                else toast.error("The shared candidate profile could not be loaded.");
+            },
+        );
+        return () => { active = false; };
+    }, [hostedProfile, userId]);
     useEffect(() => {
         if (candidateProfileEditing) return;
         if (typeof window === "undefined") {
@@ -3842,20 +3878,15 @@ function CandidateWorkspace({ userId, snapshot, activeSection }: { userId: strin
             return;
         }
         const storedProfile = window.localStorage.getItem(candidateProfileStorageKey);
-        if (!storedProfile) {
-            setCandidateProfileDraft(candidateProfileDefaults);
-            setCandidateProfileSaved(candidateProfileDefaults);
-            return;
-        }
         try {
-            const mergedProfile = { ...candidateProfileDefaults, ...JSON.parse(storedProfile) };
+            const mergedProfile = { ...candidateProfileDefaults, ...(storedProfile ? JSON.parse(storedProfile) : {}), ...sharedProfile?.fields };
             setCandidateProfileDraft(mergedProfile);
             setCandidateProfileSaved(mergedProfile);
         } catch {
             setCandidateProfileDraft(candidateProfileDefaults);
             setCandidateProfileSaved(candidateProfileDefaults);
         }
-    }, [candidateProfileDefaults, candidateProfileEditing, candidateProfileStorageKey]);
+    }, [candidateProfileDefaults, candidateProfileEditing, candidateProfileStorageKey, sharedProfile]);
     const updateCandidateProfileDraft = (field: keyof CandidateProfileDetails, value: string) => {
         setCandidateProfileDraft((current) => ({ ...current, [field]: value }));
     };
@@ -3867,48 +3898,16 @@ function CandidateWorkspace({ userId, snapshot, activeSection }: { userId: strin
             window.dispatchEvent(new CustomEvent("careersync-candidate-profile-updated"));
         }
     };
-    const liveCandidateProgress = useMemo(() => {
-        const hasName = candidateProfileDraft.fullName.trim().length > 1;
-        const hasPhone = candidateProfileDraft.phone.replace(/\D/g, "").length >= 8;
-        const hasEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidateProfileDraft.email.trim());
-        const hasCity = candidateProfileDraft.city.trim().length > 1 && candidateProfileDraft.city.trim().toLowerCase() !== "not shared";
-        const hasExperience = candidateProfileDraft.experience.trim().length > 0 && candidateProfileDraft.experience.trim().toLowerCase() !== "not shared";
-        const hasResume = candidateProgress.hasResume || Boolean(candidateProfileDraft.resumeUrl || candidateProfileDraft.resumePath);
-        const hasNoticePeriod = candidateProfileDraft.noticePeriod.trim().length > 0;
-        const hasPreferredCities = candidateProfileDraft.preferredCities.trim().length > 0;
-        const hasLanguages = candidateProfileDraft.languages.trim().length > 0;
-        const hasSkills = candidateProfileDraft.skills.trim().length > 0;
-        const hasEmploymentStatus = candidateProfileDraft.currentlyWorking.trim().length > 0;
-        const completion =
-            (hasName ? 10 : 0) +
-            (hasPhone ? 10 : 0) +
-            (hasEmail ? 10 : 0) +
-            (hasCity ? 10 : 0) +
-            (hasExperience ? 15 : 0) +
-            (hasResume ? 15 : 0) +
-            (candidateProgress.totalApplications > 0 ? 10 : 0) +
-            (hasEmploymentStatus ? 5 : 0) +
-            (hasNoticePeriod ? 5 : 0) +
-            (hasPreferredCities ? 5 : 0) +
-            (hasLanguages ? 5 : 0) +
-            (hasSkills ? 5 : 0);
-        return {
-            ...candidateProgress,
-            hasResume,
-            profileCompletion: Math.max(0, Math.min(100, completion)),
-            hasName,
-            hasPhone,
-            hasEmail,
-            hasCity,
-            hasExperience,
-            hasEmploymentStatus,
-            hasNoticePeriod,
-            hasPreferredCities,
-            hasLanguages,
-            hasSkills,
-        };
-    }, [candidateProfileDraft, candidateProgress]);
-    const saveCandidateProfileDraft = () => {
+    const liveCandidateProgress = useMemo(() => ({
+        ...candidateProgress,
+        ...candidateProfileCompletion(candidateProfileDraft, candidateProgress.hasResume, candidateProgress.totalApplications),
+    }), [candidateProfileDraft, candidateProgress]);
+    const saveCandidateProfileDraft = async () => {
+        if (sharedBusy) return;
+        if (hostedProfile && sharedProfile === undefined) {
+            toast.error("Reload to reconnect to the shared candidate profile before saving.");
+            return;
+        }
         const normalizedProfile = {
             fullName: candidateProfileDraft.fullName.trim() || candidateProfileDefaults.fullName,
             headline: candidateProfileDraft.headline.trim() || candidateProfileDefaults.headline,
@@ -3916,6 +3915,7 @@ function CandidateWorkspace({ userId, snapshot, activeSection }: { userId: strin
             phone: candidateProfileDraft.phone.trim(),
             city: candidateProfileDraft.city.trim(),
             experience: candidateProfileDraft.experience.trim(),
+            qualification: candidateProfileDraft.qualification?.trim() ?? "",
             currentlyWorking: candidateProfileDraft.currentlyWorking.trim(),
             currentCompany: candidateProfileDraft.currentCompany.trim(),
             workingSince: candidateProfileDraft.workingSince.trim(),
@@ -3934,9 +3934,22 @@ function CandidateWorkspace({ userId, snapshot, activeSection }: { userId: strin
             resumePath: candidateProfileDraft.resumePath.trim(),
             resumeUpdatedAt: candidateProfileDraft.resumeUpdatedAt.trim(),
         };
-        persistCandidateProfile(normalizedProfile);
-        setCandidateProfileEditing(false);
-        toast.success("Candidate profile updated.");
+        setSharedBusy(true);
+        try {
+            if (sharedProfile) {
+                const fields = Object.fromEntries(Object.entries(portalProfilePatch(normalizedProfile))
+                    .filter(([key, value]) => sharedProfile.fields[key as keyof typeof sharedProfile.fields] !== value));
+                const saved = await candidatePortalProfile({ revision: sharedProfile.revision, fields });
+                setSharedProfile(saved);
+            }
+            persistCandidateProfile(normalizedProfile);
+            setCandidateProfileEditing(false);
+            toast.success("Candidate profile updated.");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "The profile could not be saved.");
+        } finally {
+            setSharedBusy(false);
+        }
     };
     const handleCandidateLatestResume = async (file: File | null) => {
         if (!file) return;
@@ -4463,6 +4476,7 @@ function CandidateProfileEditForm({
         { key: "email", label: "Email", placeholder: "candidate@email.com", inputMode: "email" },
         { key: "phone", label: "Phone", placeholder: "98XXXXXXXX", inputMode: "tel" },
         { key: "city", label: "Current city", placeholder: "Gurgaon, Delhi..." },
+        { key: "qualification", label: "Education", placeholder: "Highest qualification" },
         { key: "experience", label: "Total experience", placeholder: "3 years, Fresher..." },
     ];
     const careerFields: Array<{ key: keyof CandidateProfileDetails; label: string; placeholder: string }> = [
@@ -4543,8 +4557,10 @@ function CandidateProfileEditForm({
                     ))}
                 </div>
             </div>
-            <CandidateProfileFieldGroup title="Career details" fields={careerFields} profile={profile} onChange={onChange} />
-            <CandidateProfileFieldGroup title="Salary and preferences" fields={marketFields} profile={profile} onChange={onChange} />
+            <CandidateProfileFieldGroup title="Career details" fields={careerFields.filter(({ key }) =>
+                !isFresher(profile.experience) || profile[key] || !["currentCompany", "previousCompany", "workingSince"].includes(key))} profile={profile} onChange={onChange} />
+            <CandidateProfileFieldGroup title="Salary and preferences" fields={marketFields.filter(({ key }) =>
+                !isFresher(profile.experience) || profile[key] || key !== "currentSalary")} profile={profile} onChange={onChange} />
             <div className="mt-4 grid gap-3 lg:grid-cols-2">
                 <label className="block">
                     <span className="text-[11px] font-black uppercase tracking-wide text-slate-500">Languages</span>
@@ -4600,7 +4616,7 @@ function CandidateProfileFieldGroup({
                     <label key={field.key} className="block">
                         <span className="text-[11px] font-black uppercase tracking-wide text-slate-500">{field.label}</span>
                         <input
-                            value={profile[field.key]}
+                            value={profile[field.key] ?? ""}
                             onChange={(event) => onChange(field.key, event.target.value)}
                             placeholder={field.placeholder}
                             inputMode={field.inputMode}
@@ -4685,8 +4701,8 @@ function CandidateApplicationCard({ application }: { application: DemoApplicatio
                         <span className="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-black text-blue-700 ring-1 ring-blue-100">{stage}</span>
                         {fit ? <span className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-slate-700 ring-1 ring-slate-200">{fit}% fit</span> : null}
                         <span className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-slate-700 ring-1 ring-slate-200">{application.email}</span>
-                        {application.resume_url ? (
-                            <a href={application.resume_url} target="_blank" rel="noopener" className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-slate-700 ring-1 ring-slate-200">Resume</a>
+                        {(application.resume_path || application.resume_url) ? (
+                            <a href={application.resume_path ? getAdminResumeDownloadUrl(application.resume_path) : application.resume_url ?? undefined} onClick={handleResumeClick} target="_blank" rel="noopener" className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-slate-700 ring-1 ring-slate-200">Resume</a>
                         ) : application.resume_path ? (
                             <span className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-slate-700 ring-1 ring-slate-200">{resumeName}</span>
                         ) : (

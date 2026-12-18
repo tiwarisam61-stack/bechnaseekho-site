@@ -1,0 +1,269 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Pencil } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import type { crmRequest } from "@/lib/crm-api";
+import { callbackBookingWindow } from "@/lib/crm-callback";
+
+type Request = typeof crmRequest;
+const reasons = ["Not interested", "Not looking for a job", "Future prospect", "Wrong number",
+  "Not eligible for any job", "Student", "Do not call", "DND number", "Other"];
+const formatTime = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+const errorText = (value: unknown) => value instanceof Error ? value.message : "Please try again.";
+
+export function CandidateName({ request, id, name, onSave }: {
+  request: Request; id: string; name: string; onSave: (name: string) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !draft?.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ name: string }>("candidate_rename", { id, name: draft.trim() });
+      onSave(result.name);
+      setDraft(undefined);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return draft === undefined ? <div className="flex min-w-0 items-center gap-2">
+    <h2 className="break-words font-bold text-slate-950">{name}</h2>
+    <Button type="button" size="icon" variant="ghost" className="size-8 shrink-0"
+      aria-label="Edit candidate name" onClick={() => { setDraft(name); setError(""); }}>
+      <Pencil aria-hidden="true" className="size-4" />
+    </Button>
+  </div> : <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => void save(event)}>
+    <Input aria-label="Candidate name" className="min-w-32 flex-1" autoFocus value={draft} maxLength={160}
+      onChange={(event) => setDraft(event.target.value)} required />
+    <Button type="submit" size="sm" disabled={busy || !draft.trim()}>Save name</Button>
+    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>Cancel</Button>
+    {error && <p role="alert" className="w-full text-sm text-red-700">{error}</p>}
+  </form>;
+}
+
+export function RejectCandidateLead({ request, id, onRejected }: { request: Request; id: string; onRejected: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function reject(event: FormEvent) {
+    event.preventDefault();
+    if (!reason || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ state: string }>("candidate_reject", { id, reason, note });
+      if (result.state === "busy") {
+        setError("Finish the active call or wait for the other recruiter’s reservation to end.");
+      } else if (result.state === "rejected") onRejected();
+      else setError("The lead could not be rejected.");
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!open) return <Button type="button" variant="outline" size="sm" className="text-red-700"
+    onClick={() => setOpen(true)}>Reject lead</Button>;
+  return <form className="mt-3 grid w-full gap-2 rounded-lg border border-red-200 bg-white p-3" onSubmit={(event) => void reject(event)}>
+    <label className="grid gap-1 text-sm">Rejection reason
+      <select autoFocus className="w-full rounded-md border px-2 py-2" required value={reason}
+        onChange={(event) => setReason(event.target.value)}>
+        <option value="">Select a reason</option>{reasons.map((option) => <option key={option}>{option}</option>)}
+      </select>
+    </label>
+    <label className="grid gap-1 text-sm">Comment (optional)
+      <textarea className="rounded-md border px-2 py-2" rows={2} maxLength={2000}
+        value={note} onChange={(event) => setNote(event.target.value)} />
+    </label>
+    {(reason === "Do not call" || reason === "DND number") && <p className="text-xs text-red-800">This also applies Do Not Call to the candidate’s saved contact details.</p>}
+    <div className="flex gap-2">
+      <Button type="submit" variant="destructive" size="sm" disabled={!reason || busy}>{busy ? "Rejecting…" : "Confirm rejection"}</Button>
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setOpen(false); setReason(""); setNote(""); setError(""); }}>Cancel</Button>
+    </div>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+  </form>;
+}
+
+type RejectedLead = {
+  id: string; name: string; candidate_code: string | null; contact_status: string; restriction: string;
+  reason: string; note: string | null; rejected_at: string; rejected_by: string;
+  reopened_at: string | null; reopened_by: string | null; reassigned_to: string | null;
+};
+type Entry = { id: string; author: string; created_at: string };
+type History = {
+  comments: (Entry & { body: string })[];
+  dispositions: (Entry & { outcome: string; notes: string | null })[];
+};
+
+function RejectedLeadHistory({ request, id }: { request: Request; id: string }) {
+  const [history, setHistory] = useState<History>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void request<History>("rejected_lead_history", { id }).then(
+      (data) => { if (active) setHistory(data); },
+      (failure) => { if (active) setError(errorText(failure)); },
+    );
+    return () => { active = false; };
+  }, [id, request]);
+  if (error) return <p role="alert" className="text-sm text-red-700">{error}</p>;
+  if (!history) return <p className="text-sm">Loading comments and dispositions…</p>;
+  return <div className="mt-3 grid gap-4 md:grid-cols-2">
+    {(["comments", "dispositions"] as const).map((kind) => <section key={kind} className="min-w-0">
+      <h3 className="font-semibold capitalize">{kind}</h3>
+      {history[kind].length ? <ul className="mt-2 divide-y">{history[kind].map((entry) => <li key={entry.id} className="py-2 text-sm">
+        <p className="text-xs text-slate-600">{entry.author} · {formatTime.format(new Date(entry.created_at))} IST</p>
+        {"outcome" in entry && <p className="font-medium">{entry.outcome}</p>}
+        <p className="whitespace-pre-wrap break-words">{"body" in entry ? entry.body : entry.notes}</p>
+      </li>)}</ul> : <p className="text-sm text-slate-600">No {kind} recorded.</p>}
+    </section>)}
+  </div>;
+}
+
+function ReopenLead({ request, row, canReassign, onSave, onCancel }: {
+  request: Request; row: RejectedLead; canReassign: boolean; onSave: () => void; onCancel: () => void;
+}) {
+  const [options, setOptions] = useState<{
+    state: string; can_schedule: boolean; recruiters: { uid: string; name: string; previous: boolean }[];
+  }>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { day, lastDay } = callbackBookingWindow(new Date());
+  useEffect(() => {
+    let active = true;
+    void request<NonNullable<typeof options>>("rejected_lead_reopen_options", { id: row.id }).then(
+      (result) => { if (active) setOptions(result); },
+      (failure) => { if (active) setError(errorText(failure)); },
+    );
+    return () => { active = false; };
+  }, [request, row.id]);
+  async function reopen(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || options?.state !== "ready") return;
+    const form = new FormData(event.currentTarget);
+    if (Boolean(form.get("callback_date")) !== Boolean(form.get("callback_time"))) {
+      setError("Choose both a callback date and time.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ state: string }>("rejected_lead_reopen", {
+        ...Object.fromEntries(form), id: row.id, rejected_at: row.rejected_at,
+      });
+      if (result.state === "reopened") onSave();
+      else setError("This rejection changed. Refresh the list and try again.");
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <form className="mt-4 grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3" onSubmit={(event) => void reopen(event)}>
+    {!options && !error && <p className="text-sm">Loading reopening options…</p>}
+    {options?.state === "stale" && <p role="status" className="text-sm">This lead has already been reopened.</p>}
+    {options?.state === "ready" && <>
+      {canReassign && <label className="grid gap-1 text-sm">Assign recruiter
+        <select name="recruiter" className="rounded-md border bg-white px-2 py-2">
+          <option value="">Leave unassigned</option>
+          {options.recruiters.map((person) => <option key={person.uid} value={person.uid}>
+            {person.name}{person.previous ? " (previous recruiter)" : ""}
+          </option>)}
+        </select>
+      </label>}
+      {options.can_schedule ? <fieldset className="flex flex-wrap gap-2">
+        <legend className="mb-1 text-sm font-medium">Optional callback (IST)</legend>
+        <label className="grid gap-1 text-sm">Date<Input name="callback_date" type="date" min={day} max={lastDay} /></label>
+        <label className="grid gap-1 text-sm">Time<Input name="callback_time" type="time" min="09:30" max="19:00" /></label>
+      </fieldset> : <p className="text-sm">Contact restrictions will remain in effect. Reopen unassigned.</p>}
+    </>}
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    <div className="flex gap-2">
+      <Button size="sm" type="submit" disabled={busy || options?.state !== "ready"}>{busy ? "Reopening…" : "Confirm reopen"}</Button>
+      <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+    </div>
+  </form>;
+}
+
+export function RejectedLeads({ request, canReassign }: { request: Request; canReassign: boolean }) {
+  const [dates, setDates] = useState({ from: "", to: "", status: "" });
+  const [cursor, setCursor] = useState<{ before: string; before_id: string }[]>([]);
+  const [rows, setRows] = useState<RejectedLead[]>();
+  const [open, setOpen] = useState<string>();
+  const [reopening, setReopening] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    setRows(undefined);
+    setOpen(undefined);
+    setReopening(undefined);
+    setError("");
+    void request<RejectedLead[]>("rejected_leads", { ...dates, ...cursor.at(-1) }).then(
+      (data) => { if (active) setRows(data); }, (failure) => { if (active) setError(errorText(failure)); },
+    );
+    return () => { active = false; };
+  }, [cursor, dates, request, revision]);
+  return <section className="grid gap-4">
+    <h1 className="text-3xl font-bold">Rejected leads</h1>
+    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      setDates({ from: String(data.get("from") ?? ""), to: String(data.get("to") ?? ""), status: String(data.get("status") ?? "") });
+      setCursor([]);
+    }}>
+      <label className="grid gap-1 text-sm">From (IST)<Input name="from" type="date" /></label>
+      <label className="grid gap-1 text-sm">Through (IST)<Input name="to" type="date" /></label>
+      <label className="grid gap-1 text-sm">Status<select name="status" className="rounded-md border bg-white px-2 py-2">
+        <option value="">All rejection history</option><option value="rejected">Pending reopen</option>
+      </select></label>
+      <Button type="submit">Apply dates</Button>
+    </form>
+    {feedback && <p role="status" className="text-sm">{feedback}</p>}
+    {error ? <p role="alert">{error}</p> : !rows ? <p>Loading rejected leads…</p> : !rows.length ? <p>No rejected leads found.</p> :
+      <ul className="grid gap-3">{rows.map((row) => {
+        const key = row.id + row.rejected_at;
+        return <li key={key}><Card className="p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-semibold">{[row.candidate_code, row.name].filter(Boolean).join(" · ")}</h2>
+            <p className="text-sm">{row.reason} · {row.contact_status} · {row.restriction}</p>
+            <p className="text-xs text-slate-600">{row.rejected_by} · {formatTime.format(new Date(row.rejected_at))} IST</p>
+            {row.reopened_at && <p className="mt-1 text-xs text-emerald-800">Reopened by {row.reopened_by}
+              {" · "}{formatTime.format(new Date(row.reopened_at))} IST · {row.reassigned_to ?? "Unassigned"}</p>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" aria-expanded={open === key}
+              onClick={() => setOpen(open === key ? undefined : key)}>Comments & dispositions</Button>
+            {!row.reopened_at && <Button type="button" size="sm" aria-expanded={reopening === key}
+              onClick={() => setReopening(reopening === key ? undefined : key)}>Reopen lead</Button>}
+          </div>
+        </div>
+        {row.note && <p className="mt-2 whitespace-pre-wrap break-words text-sm">{row.note}</p>}
+        {open === key && <RejectedLeadHistory request={request} id={row.id} />}
+        {reopening === key && <ReopenLead request={request} row={row} canReassign={canReassign}
+          onCancel={() => setReopening(undefined)} onSave={() => {
+            setFeedback("Lead reopened. Rejection history was saved.");
+            setRevision((value) => value + 1);
+          }} />}
+      </Card></li>;
+      })}</ul>}
+    {(cursor.length > 0 || rows?.length === 25) && <div className="flex gap-2">
+      <Button type="button" variant="outline" disabled={!cursor.length || !rows} onClick={() => setCursor(cursor.slice(0, -1))}>Newer</Button>
+      <Button type="button" variant="outline" disabled={rows?.length !== 25} onClick={() => {
+        const last = rows?.at(-1);
+        if (last) setCursor([...cursor, { before: last.rejected_at, before_id: last.id }]);
+      }}>Older</Button>
+    </div>}
+  </section>;
+}

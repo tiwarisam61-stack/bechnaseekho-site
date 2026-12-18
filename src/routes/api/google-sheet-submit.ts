@@ -45,6 +45,9 @@ export const Route = createFileRoute("/api/google-sheet-submit")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        if (process.env.NODE_ENV !== "production" && process.env.CRM_STAGING_LOCAL === "true") {
+          return Response.json({ ok: true, skipped: true });
+        }
         try {
           const payload = (await request.json()) as SubmitPayload;
           const row = buildRow(payload);
