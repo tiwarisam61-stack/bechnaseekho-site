@@ -27,7 +27,7 @@ test("renames share the candidate record and rejection preserves history while e
         for each row execute function crm.fixture_claim_guard();
     `);
     await db.exec(await readFile(new URL(
-      "../../careersync-real-staging/supabase/migrations/20261214005800_local_rejected_leads.sql", import.meta.url,
+      "../supabase/migrations/20261214005800_local_rejected_leads.sql", import.meta.url,
     ), "utf8"));
     const call = (actor, op, input) => operation(db, actor, op, input);
     const { rows: [lead] } = await db.query(
@@ -60,7 +60,7 @@ test("renames share the candidate record and rejection preserves history while e
     assert.equal(history.comments[0].body, "Original comment");
     assert.equal(history.dispositions[0].notes, "Original outcome note");
     await db.exec(await readFile(new URL(
-      "../../careersync-real-staging/supabase/migrations/20261214005900_local_reopen_rejected_leads.sql", import.meta.url,
+      "../supabase/migrations/20261214005900_local_reopen_rejected_leads.sql", import.meta.url,
     ), "utf8"));
     const nowRejected = (await call("management", "rejected_leads", {}))[0];
     await assert.rejects(call("management", "rejected_lead_reopen", {

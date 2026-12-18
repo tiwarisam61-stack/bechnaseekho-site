@@ -37,7 +37,7 @@ export async function createHiringFixture() {
         ('rishi','recruiter','Recruitment','Rishi'),('rani','recruiter','Recruitment','Rani'),
         ('kumkum','recruiter','Recruitment','Kumkum');
     `);
-    const migration = new URL("../../../careersync-real-staging/supabase/migrations/20261214005600_local_hiring_groups.sql", import.meta.url);
+    const migration = new URL("../../supabase/migrations/20261214005600_local_hiring_groups.sql", import.meta.url);
     await db.exec(await readFile(migration, "utf8"));
     return db;
   } catch (error) {
