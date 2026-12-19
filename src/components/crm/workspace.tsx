@@ -24,6 +24,7 @@ import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -1612,6 +1613,10 @@ function RecruiterLeadQueue({ request, person }: { request: Request; person: Ses
           setFeedback("Lead rejected. Loading your next lead.");
           queue.reload();
         }}
+          onScheduled={() => {
+            setFeedback("Interview scheduled. The candidate moved to Interviews. Loading your next lead.");
+            queue.reload();
+          }}
           queueControls={(row) => (
             <div className="flex flex-wrap gap-2">
               {queue.data?.due_callback && <span className="self-center text-sm font-semibold text-amber-800">Callback due</span>}
@@ -1634,17 +1639,20 @@ function RecruiterLeadQueue({ request, person }: { request: Request; person: Ses
   );
 }
 
-function Profile({ request, person, id, queueControls, onRejected }: {
+function Profile({ request, person, id, queueControls, onRejected, onScheduled }: {
   request: Request;
   person: Session;
   id: string;
   queueControls?: (row: CandidateDetail) => ReactNode;
   onRejected?: () => void;
+  onScheduled?: () => void;
 }) {
   const state = useLoad<CandidateDetail>(request, "detail", JSON.stringify({ id }),
     callingPilot && person.role !== "marketing" ? candidateRefreshMs : 0);
   const [feedback, setFeedback] = useState("");
   const [statusDraft, setStatusDraft] = useState<string>();
+  const [interviewOpen, setInterviewOpen] = useState(false);
+  const [interviewsRevision, setInterviewsRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<"communicate" | "assignments" | "activity">("communicate");
   const [panelOpen, setPanelOpen] = useState(false);
@@ -1830,9 +1838,20 @@ function Profile({ request, person, id, queueControls, onRejected }: {
                 {statuses.map((status) => (
                   <option key={status}>{status}</option>
                 ))}
+                {callingPilot && <option value={interviewScheduledOption} className="font-semibold text-emerald-700">{interviewScheduledOption}</option>}
               </select>
-              <Button disabled={busy}>{stagingHandoffs ? "Save disposition" : "Save status"}</Button>
+              {callingPilot && statusDraft === interviewScheduledOption
+                ? <Button type="button" className="bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy}
+                    onClick={() => setInterviewOpen(true)}>Schedule interview</Button>
+                : <Button disabled={busy}>{stagingHandoffs ? "Save disposition" : "Save status"}</Button>}
             </form>
+            {callingPilot && <ScheduleInterviewDialog request={request} id={id} name={row.name} open={interviewOpen}
+              onOpenChange={setInterviewOpen} onScheduled={() => {
+                setStatusDraft(undefined);
+                setInterviewsRevision((value) => value + 1);
+                if (onScheduled) onScheduled();
+                else if (person.role === "recruiter") window.location.assign("/crm/interviews");
+              }} />}
             <details className="mt-4 border-t border-slate-200 pt-3">
               <summary className="cursor-pointer text-sm font-medium text-blue-700">Edit profile details</summary>
               <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={(event) => save(event, "update")}>
@@ -1895,7 +1914,7 @@ function Profile({ request, person, id, queueControls, onRejected }: {
               ))
             : message("No assignments recorded.")}
         </Card>}
-        {callingPilot && person.role !== "marketing" && <CandidateInterviews key={id} request={request} id={id}
+        {callingPilot && person.role !== "marketing" && <CandidateInterviews key={id + ":" + interviewsRevision} request={request} id={id}
           canConfirm={lead(person)} />}
         <Card className="p-5">
           <h2 className="font-bold">Job applications</h2>
@@ -2161,6 +2180,87 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
       }}>Next</Button>
     </div>}
   </>;
+}
+
+const interviewScheduledOption = "Interview Scheduled";
+
+// Books the interview through phase2_interview_schedule; the server checks access and records the audit.
+// While the interview is upcoming the candidate leaves the calling queue and My Candidates and shows in Interviews.
+function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onScheduled }: {
+  request: Request; id: string; name: string; open: boolean;
+  onOpenChange: (open: boolean) => void; onScheduled: () => void;
+}) {
+  const [day, setDay] = useState<Date>();
+  const [time, setTime] = useState("");
+  const [company, setCompany] = useState("");
+  const [role, setRole] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const now = callbackBookingWindow(new Date());
+  const chosenDate = day && callbackCalendarDate(day);
+  const isToday = chosenDate === now.day;
+  const canSave = !!chosenDate && chosenDate >= now.day && chosenDate <= now.lastDay && !!time &&
+    (!isToday || time > now.time) && !!company && role.trim().length > 0;
+  function toggle(next: boolean) {
+    if (saving) return;
+    if (next) { setDay(undefined); setTime(""); setCompany(""); setRole(""); setError(""); }
+    onOpenChange(next);
+  }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canSave || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await request("phase2_interview_schedule", { id, company, role_title: role.trim(), interview_at: `${chosenDate}T${time}` });
+      onOpenChange(false);
+      onScheduled();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <Dialog open={open} onOpenChange={toggle}>
+    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
+      <DialogHeader>
+        <DialogTitle>Schedule interview</DialogTitle>
+        <DialogDescription>{name} will move to Interviews and leave the calling queue until the interview time.</DialogDescription>
+      </DialogHeader>
+      <form className="grid gap-3" onSubmit={(event) => void save(event)}>
+        <Suspense fallback={message("Loading calendar…")}>
+          <CallbackCalendar mode="single" selected={day} today={now.calendarDay} defaultMonth={day ?? now.calendarDay}
+            captionLayout="dropdown" startMonth={now.calendarDay} endMonth={now.lastCalendarDay}
+            disabled={saving ? true : [{ before: now.calendarDay }, { after: now.lastCalendarDay }]}
+            onSelect={(selection) => { setDay(selection); setTime(""); }} />
+        </Suspense>
+        <label className="grid gap-1 text-sm font-medium">
+          Interview time (IST)
+          <select className={selectStyle} required value={time} disabled={!day || saving} onChange={(event) => setTime(event.target.value)}>
+            <option value="">{day ? "Select time" : "Pick a date first"}</option>
+            {callbackTimes.map((slot) => (
+              <option key={slot.value} value={slot.value} disabled={isToday && slot.value <= now.time}>{slot.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm font-medium">
+          Company
+          <select className={selectStyle} required value={company} disabled={saving} onChange={(event) => setCompany(event.target.value)}>
+            <option value="">Select company</option>
+            {joinedCompanies.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm font-medium">
+          Role
+          <Input value={role} maxLength={120} required disabled={saving} onChange={(event) => setRole(event.target.value)} />
+        </label>
+        {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
+        <Button type="submit" className="bg-emerald-600 text-white hover:bg-emerald-700" disabled={!canSave || saving}>
+          {saving ? "Scheduling…" : "Schedule interview"}
+        </Button>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }
 
 function CandidateInterviews({ request, id, canConfirm }: { request: Request; id: string; canConfirm: boolean }) {
