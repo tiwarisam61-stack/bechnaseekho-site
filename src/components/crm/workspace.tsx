@@ -24,6 +24,7 @@ import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -1483,6 +1484,7 @@ const joinedFormFields = [
   ["joining_date", "Joining date"],
 ] as const;
 const joinedDateFields = new Set<string>(["interview_date", "joined_on", "joining_date"]);
+const joinedCompanies = ["Smile India Trust", "Policymeta", "Turtlemint", "Cogent", "Frankfinn", "AMS BPO", "Pronivy", "Anshuman Marketing", "My MoneyMantra"];
 
 // Management picks the recruiter who placed the candidate; the server checks it is an active recruiter.
 function JoinedRecruiterSelect({ request }: { request: Request }) {
@@ -1550,6 +1552,13 @@ function Manual({ request, numbered, joined = false }: { request: Request; numbe
               </label>
             ))}
             {joined && <JoinedRecruiterSelect request={request} />}
+            {joined && <label className="grid gap-1 text-sm font-medium">
+              Company
+              <select className={selectStyle} name="company" required defaultValue="">
+                <option value="" disabled>Select company</option>
+                {joinedCompanies.map((company) => <option value={company} key={company}>{company}</option>)}
+              </select>
+            </label>}
           </div>
           <Button className="mt-5" disabled={busy}>
             {joined ? "Save joined candidate" : numbered ? "Save lead" : "Save candidate"}
@@ -2018,6 +2027,60 @@ const interviewTime = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium", timeStyle: "short", timeZone: callbackTimeZone,
 });
 
+// Takes the candidate off Joined Candidates only. The server checks the caller is Management,
+// keeps the candidate and its history, and records who removed it, when and why.
+function RemoveJoinedCandidate({ request, row, onRemoved }: { request: Request; row: PipelineRow; onRemoved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  async function remove() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ outcome: string }>("phase2_joined_candidate_remove", {
+        candidate_id: row.candidate_id, reason: reason.trim() || undefined,
+      });
+      setOpen(false);
+      setReason("");
+      if (result.outcome !== "removed") setError("This candidate was already removed from Joined Candidates.");
+      onRemoved();
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    <AlertDialog open={open} onOpenChange={(next) => { if (!busy) { setOpen(next); if (next) setError(""); } }}>
+      <AlertDialogTrigger asChild>
+        <Button size="sm" variant="outline" className="text-red-700">Remove</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Remove {row.candidate_name} from Joined Candidates?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {row.candidate_code} will no longer appear in Joined Candidates. The candidate record, profile, assignments,
+            calls, comments, interviews and resume are kept, and the candidate can be booked again.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <label className="grid gap-1 text-sm font-medium">
+          Reason (optional)
+          <Input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} disabled={busy} />
+        </label>
+        {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <Button className="bg-red-700 hover:bg-red-800" disabled={busy} onClick={() => void remove()}>
+            {busy ? "Removing…" : "Remove from Joined Candidates"}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    {!open && error && <p className="mt-1 text-xs text-red-700" role="alert">{error}</p>}
+  </>;
+}
+
 function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Request; joined: boolean; canAddCandidate?: boolean }) {
   const [dates, setDates] = useState<{ from?: string; to?: string }>({});
   const [pages, setPages] = useState<{ cursor_date: string; cursor_id: string }[]>([]);
@@ -2056,6 +2119,7 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
               {joined && <th className="p-4">Joining date</th>}
               {joined && <th className="p-4">Recruiter</th>}
               {joined && <th className="p-4">Incentive credit</th>}
+              {joined && canAddCandidate && <th className="p-4"><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
           <tbody className="divide-y">
@@ -2079,6 +2143,9 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
                 {row.credited ? <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-900">Credited to you</span> :
                   row.management_entry ? <span className="text-slate-600">Added by Management</span> :
                   <span className="text-slate-600">Awaiting confirmation</span>}
+              </td>}
+              {joined && canAddCandidate && <td className="p-4">
+                {row.management_entry && <RemoveJoinedCandidate request={request} row={row} onRemoved={state.reload} />}
               </td>}
             </tr>)}
           </tbody>
