@@ -1484,6 +1484,23 @@ const joinedFormFields = [
 ] as const;
 const joinedDateFields = new Set<string>(["interview_date", "joined_on", "joining_date"]);
 
+// Management picks the recruiter who placed the candidate; the server checks it is an active recruiter.
+function JoinedRecruiterSelect({ request }: { request: Request }) {
+  const recruiters = useLoad<Recruiter[]>(request, "direct_recruiters");
+  return (
+    <label className="grid gap-1 text-sm font-medium">
+      Recruiter
+      <select className={selectStyle} name="recruiter_uid" required defaultValue="" disabled={recruiters.pending}>
+        <option value="" disabled>{recruiters.pending ? "Loading recruiters…" : "Select recruiter"}</option>
+        {recruiters.data?.map((user) => (
+          <option value={user.uid} key={user.uid}>{user.label}{user.team ? ` · ${user.team}` : ""}</option>
+        ))}
+      </select>
+      {recruiters.error && <span className="text-xs text-red-700">{errorText(recruiters.error)}</span>}
+    </label>
+  );
+}
+
 function Manual({ request, numbered, joined = false }: { request: Request; numbered: boolean; joined?: boolean }) {
   const [state, setState] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1532,6 +1549,7 @@ function Manual({ request, numbered, joined = false }: { request: Request; numbe
                 />
               </label>
             ))}
+            {joined && <JoinedRecruiterSelect request={request} />}
           </div>
           <Button className="mt-5" disabled={busy}>
             {joined ? "Save joined candidate" : numbered ? "Save lead" : "Save candidate"}
@@ -2036,6 +2054,7 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
               {joined && <th className="p-4">Interview date</th>}
               <th className="p-4">{joined ? "Joined on" : "Interview (IST)"}</th>
               {joined && <th className="p-4">Joining date</th>}
+              {joined && <th className="p-4">Recruiter</th>}
               {joined && <th className="p-4">Incentive credit</th>}
             </tr>
           </thead>
@@ -2055,6 +2074,7 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
               <td className="p-4">{joined ? row.joined_on || "Date not recorded" :
                 row.interview_at && interviewTime.format(new Date(row.interview_at))}</td>
               {joined && <td className="p-4">{row.joining_date || "—"}</td>}
+              {joined && <td className="p-4">{row.recruiter || "—"}</td>}
               {joined && <td className="p-4">
                 {row.credited ? <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-900">Credited to you</span> :
                   row.management_entry ? <span className="text-slate-600">Added by Management</span> :
