@@ -361,7 +361,7 @@ function CrmEmployeeWorkspace({
       : founderView
         ? ([["/crm/candidates", "Candidates", Users], ["/crm/my-team", "My Team", UserRoundCheck]] as const)
         : ([["/crm/candidates", "Candidates", Users], ["/crm/my-candidates", "My Candidates", UserRoundCheck]] as const)),
-    ...(callingPilot && person.role === "recruiter" ? ([["/crm/interviews", "Interviews", CalendarDays]] as const) : []),
+    ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([["/crm/interviews", "Interviews", CalendarDays]] as const) : []),
     ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([
       ["/crm/joined-candidates", "Joined Candidates", BadgeCheck],
     ] as const) : []),
@@ -391,6 +391,8 @@ function CrmEmployeeWorkspace({
     content = <RejectedLeads request={request} canReassign={person.role === "management"} />;
   else if (callingPilot && path === "/crm/calling" && person.role !== "marketing")
     content = <CallingDashboard request={request} role={person.role} />;
+  else if (callingPilot && person.role === "management" && path === "/crm/interviews")
+    content = <AllInterviews request={request} />;
   else if (callingPilot && ((person.role === "recruiter" && path === "/crm/interviews") ||
     ((person.role === "recruiter" || person.role === "management") && path === "/crm/joined-candidates")))
     content = <RecruitmentPipeline key={path} request={request} joined={path === "/crm/joined-candidates"} canAddCandidate={person.role === "management"} />;
@@ -2041,6 +2043,7 @@ type PipelineRow = {
   sort_day?: string;
   credited?: boolean;
   can_open?: boolean;
+  interview_status?: string;
 };
 const interviewTime = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium", timeStyle: "short", timeZone: callbackTimeZone,
@@ -2177,6 +2180,93 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
         const last = rows.at(-1);
         const date = joined ? last?.sort_day : last?.interview_at;
         if (last && date) setPages([...pages, { cursor_date: date, cursor_id: last.id }]);
+      }}>Next</Button>
+    </div>}
+  </>;
+}
+
+// Management only: every recruiter's interviews from phase2_all_interviews. The server refuses other roles.
+function AllInterviews({ request }: { request: Request }) {
+  const [scope, setScope] = useState<"upcoming" | "past">("upcoming");
+  const [filters, setFilters] = useState<{ from?: string; to?: string; recruiter_uid?: string }>({});
+  const [pages, setPages] = useState<{ cursor_date: string; cursor_id: string }[]>([]);
+  const [filterError, setFilterError] = useState("");
+  const recruiters = useLoad<Recruiter[]>(request, "direct_recruiters");
+  const state = useLoad<PipelineRow[]>(request, "phase2_all_interviews",
+    JSON.stringify({ scope, ...filters, ...pages.at(-1) }));
+  const rows = state.data ?? [];
+  const badge: Record<string, string> = {
+    Upcoming: "bg-emerald-100 text-emerald-900", Joined: "bg-blue-100 text-blue-900", "Interview done": "bg-slate-100 text-slate-700",
+  };
+  return <>
+    <Title title="Interviews" />
+    <p className="-mt-2 mb-4 text-sm text-slate-600">Interviews scheduled by all recruiters.</p>
+    <div className="mb-4 flex gap-2" role="group" aria-label="Which interviews">
+      {(["upcoming", "past"] as const).map((value) => (
+        <Button key={value} variant={scope === value ? "default" : "outline"} aria-pressed={scope === value}
+          className={scope === value && value === "upcoming" ? "bg-emerald-600 text-white hover:bg-emerald-700" : undefined}
+          onClick={() => { setScope(value); setPages([]); }}>
+          {value === "upcoming" ? "Upcoming" : "Past"}
+        </Button>
+      ))}
+    </div>
+    <Card className="mb-4 p-4">
+      <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        const from = String(fields.get("from") ?? "");
+        const to = String(fields.get("to") ?? "");
+        const recruiter = String(fields.get("recruiter_uid") ?? "");
+        if (from && to && to < from) { setFilterError("The end date must be on or after the start date."); return; }
+        setFilterError("");
+        setPages([]);
+        setFilters({ from: from || undefined, to: to || undefined, recruiter_uid: recruiter || undefined });
+      }} onReset={() => { setFilters({}); setPages([]); setFilterError(""); }}>
+        <label className="grid gap-1 text-sm">Recruiter
+          <select className={selectStyle} name="recruiter_uid" defaultValue="" disabled={recruiters.pending}>
+            <option value="">All recruiters</option>
+            {recruiters.data?.map((user) => (
+              <option value={user.uid} key={user.uid}>{user.label}{user.team ? ` · ${user.team}` : ""}</option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm">From date<Input type="date" name="from" /></label>
+        <label className="grid gap-1 text-sm">To date<Input type="date" name="to" /></label>
+        <Button type="submit">Apply filters</Button>
+        <Button type="reset" variant="outline">Clear</Button>
+      </form>
+      {filterError && <p className="mt-2 text-sm text-red-700" role="alert">{filterError}</p>}
+    </Card>
+    <Card className="overflow-x-auto">
+      {state.pending ? message("Loading interviews…") : state.error ? message(errorText(state.error)) : rows.length ? (
+        <table className="w-full min-w-[40rem] text-left text-sm">
+          <thead className="border-b bg-slate-50">
+            <tr>
+              <th className="p-4">Candidate</th><th className="p-4">Company and role</th><th className="p-4">Interview (IST)</th>
+              <th className="p-4">Recruiter</th><th className="p-4">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {rows.map((row) => <tr key={row.id}>
+              <td className="p-4">
+                <div className="text-xs text-slate-600">{row.candidate_code}</div>
+                <a className="font-medium text-blue-700" href={"/crm/candidates/" + row.candidate_id}>{row.candidate_name}</a>
+              </td>
+              <td className="p-4">{row.company || "—"}{row.role_title && <div className="text-slate-600">{row.role_title}</div>}</td>
+              <td className="p-4">{row.interview_at && interviewTime.format(new Date(row.interview_at))}</td>
+              <td className="p-4">{row.recruiter || "—"}</td>
+              <td className="p-4">{row.interview_status &&
+                <span className={"rounded-full px-2 py-1 text-xs font-medium " + (badge[row.interview_status] ?? "")}>{row.interview_status}</span>}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      ) : message(scope === "upcoming" ? "No upcoming interviews match these filters." : "No past interviews match these filters.")}
+    </Card>
+    {(pages.length > 0 || rows.length === 25) && <div className="mt-3 flex gap-2">
+      <Button variant="outline" disabled={!pages.length || state.pending} onClick={() => setPages(pages.slice(0, -1))}>Previous</Button>
+      <Button variant="outline" disabled={rows.length !== 25 || state.pending} onClick={() => {
+        const last = rows.at(-1);
+        if (last?.interview_at) setPages([...pages, { cursor_date: last.interview_at, cursor_id: last.id }]);
       }}>Next</Button>
     </div>}
   </>;
