@@ -355,7 +355,7 @@ function CrmEmployeeWorkspace({
   const founderView = stagingHandoffs && person.role === "management";
   const nav = [
     ["/crm/dashboard", "Dashboard", LayoutDashboard],
-    ...(callingPilot && person.role !== "marketing" ? ([["/crm/calling", "Calling & Follow-ups", Phone]] as const) : []),
+    ...(callingPilot && person.role !== "marketing" && person.role !== "management" ? ([["/crm/calling", "Calling & Follow-ups", Phone]] as const) : []),
     ...(person.role === "leader"
       ? ([["/crm/my-team", "My Team", Users], ["/crm/member-leads", "Member’s Leads", UserRoundCheck]] as const)
       : founderView
@@ -389,7 +389,7 @@ function CrmEmployeeWorkspace({
     content = <HiringGroups request={request} management={person.role === "management"} />;
   else if (hostedStaging && lead(person) && path === "/crm/rejected-leads")
     content = <RejectedLeads request={request} canReassign={person.role === "management"} />;
-  else if (callingPilot && path === "/crm/calling" && person.role !== "marketing")
+  else if (callingPilot && path === "/crm/calling" && person.role !== "marketing" && person.role !== "management")
     content = <CallingDashboard request={request} role={person.role} />;
   else if (callingPilot && person.role === "management" && path === "/crm/interviews")
     content = <AllInterviews request={request} />;
