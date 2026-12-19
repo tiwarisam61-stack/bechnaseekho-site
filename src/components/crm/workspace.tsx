@@ -985,6 +985,73 @@ function TeamRecruiters({ request, leads }: {
   );
 }
 
+// Finds a candidate by exact mobile number or email and shows their details. Uses the same list operation
+// as the page, so the server applies the caller's usual candidate scope.
+function CandidateLookup({ request, operation, scope }: {
+  request: Request; operation: string; scope: { mine: boolean; recruiter?: string; leader?: string };
+}) {
+  const [value, setValue] = useState("");
+  const [state, setState] = useState<{ pending?: boolean; error?: string; rows?: Candidate[]; searched?: string }>({});
+  async function search(event: FormEvent) {
+    event.preventDefault();
+    const text = value.trim();
+    const digits = text.replace(/\D/g, "");
+    const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text);
+    if (!email && (digits.length < 10 || /[a-z]/i.test(text))) {
+      setState({ error: "Enter a 10-digit mobile number or a full email address." });
+      return;
+    }
+    setState({ pending: true });
+    try {
+      const rows = await request<Candidate[]>(operation, { ...scope, q: email ? text.toLowerCase() : text });
+      setState({ rows: rows.slice(0, 5), searched: text });
+    } catch (reason) {
+      setState({ error: errorText(reason) });
+    }
+  }
+  return (
+    <Card className="mb-4 p-4">
+      <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void search(event)}>
+        <label className="grid gap-1 text-sm font-medium">
+          Find by mobile number or email
+          <Input className="w-72 bg-white" value={value} inputMode="email" autoComplete="off"
+            placeholder="Mobile number or email ID" onChange={(event) => setValue(event.target.value)} />
+        </label>
+        <Button type="submit" disabled={state.pending || !value.trim()}>{state.pending ? "Searching…" : "Search"}</Button>
+        {(state.rows || state.error) && <Button type="button" variant="outline" onClick={() => { setValue(""); setState({}); }}>Clear</Button>}
+      </form>
+      {state.error && <p className="mt-2 text-sm text-red-700" role="alert">{state.error}</p>}
+      {state.rows && !state.rows.length && <p className="mt-3 text-sm text-slate-600" role="status">No candidate found with {state.searched}.</p>}
+      {state.rows?.map((row) => (
+        <div key={row.id} className="mt-3 rounded-lg border bg-slate-50 p-4 text-sm">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="text-xs text-slate-600">{row.candidate_code ?? row.external_candidate_id}</div>
+              <div className="text-base font-semibold">{row.name}</div>
+            </div>
+            <Button asChild size="sm"><a href={"/crm/candidates/" + row.id}>Open profile</a></Button>
+          </div>
+          <dl className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+            {([
+              ["Mobile", row.mobile_numbers?.join(", ")],
+              ["Email", row.mail_ids?.join(", ")],
+              ["City", [row.city, row.state].filter(Boolean).join(", ")],
+              ["Contact status", row.contact_status],
+              ["Recruiter", row.assigned_recruiter ?? row.recruiter],
+              ["Team leader", row.team_leader],
+              ["Experience", row.experience],
+              ["Skills", row.skills],
+              ["Added on", row.created_at && new Date(row.created_at).toLocaleDateString("en-IN", { timeZone: callbackTimeZone })],
+            ] as const).map(([label, text]) => (
+              <div key={label} className="min-w-0"><dt className="text-xs text-slate-600">{label}</dt><dd className="[overflow-wrap:anywhere]">{text || "—"}</dd></div>
+            ))}
+          </dl>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
 function CandidateList({
   request,
   path,
@@ -1078,6 +1145,8 @@ function CandidateList({
           )
         }
       />
+      {!allocation && <CandidateLookup request={request} operation={listOperation}
+        scope={{ mine, recruiter: recruiter?.uid, leader: leaderUid }} />}
       <form
         className="mb-4 flex flex-wrap gap-2"
         onSubmit={(event) => {
