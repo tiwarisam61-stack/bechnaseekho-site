@@ -345,6 +345,10 @@ function CrmEmployeeWorkspace({
       </main>
     );
   const person = session.data;
+  // `request` is the CRM API caller, not a Fetch Request, so read the query from the browser address.
+  // This only picks the reduced form layout; the server still authorises every save.
+  const joinedForm = typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("joined") === "1";
   if (person.designation === "manager") return <ProcessManager request={request} person={person} path={path} />;
   const founderView = stagingHandoffs && person.role === "management";
   const nav = [
@@ -355,8 +359,8 @@ function CrmEmployeeWorkspace({
       : founderView
         ? ([["/crm/candidates", "Candidates", Users], ["/crm/my-team", "My Team", UserRoundCheck]] as const)
         : ([["/crm/candidates", "Candidates", Users], ["/crm/my-candidates", "My Candidates", UserRoundCheck]] as const)),
-    ...(callingPilot && person.role === "recruiter" ? ([
-      ["/crm/interviews", "Interviews", CalendarDays],
+    ...(callingPilot && person.role === "recruiter" ? ([["/crm/interviews", "Interviews", CalendarDays]] as const) : []),
+    ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([
       ["/crm/joined-candidates", "Joined Candidates", BadgeCheck],
     ] as const) : []),
     ...(lead(person)
@@ -385,8 +389,9 @@ function CrmEmployeeWorkspace({
     content = <RejectedLeads request={request} canReassign={person.role === "management"} />;
   else if (callingPilot && path === "/crm/calling" && person.role !== "marketing")
     content = <CallingDashboard request={request} role={person.role} />;
-  else if (callingPilot && person.role === "recruiter" && (path === "/crm/interviews" || path === "/crm/joined-candidates"))
-    content = <RecruitmentPipeline key={path} request={request} joined={path === "/crm/joined-candidates"} />;
+  else if (callingPilot && ((person.role === "recruiter" && path === "/crm/interviews") ||
+    ((person.role === "recruiter" || person.role === "management") && path === "/crm/joined-candidates")))
+    content = <RecruitmentPipeline key={path} request={request} joined={path === "/crm/joined-candidates"} canAddCandidate={person.role === "management"} />;
   else if (founderView && (path === "/crm/my-team" || path.startsWith("/crm/my-team/") || path === "/crm/my-candidates"))
     content = <FounderTeam request={request} person={person} path={path} />;
   else if (founderView && path === "/crm/candidates")
@@ -416,7 +421,7 @@ function CrmEmployeeWorkspace({
   ) {
     content = <CandidateList key={path} request={request} path={path} person={person} />;
   } else if (path === "/crm/candidates/new" && (lead(person) || person.role === "marketing")) {
-    content = <Manual request={request} numbered={(stagingHandoffs && lead(person)) || (hostedStaging && person.role === "management")} />;
+    content = <Manual request={request} numbered={(stagingHandoffs && lead(person)) || (hostedStaging && person.role === "management")} joined={joinedForm} />;
   } else if (path === "/crm/candidates/import" && lead(person))
     content = <Imports request={request} googleSheetEnabled={founderView} />;
   else if (path === "/crm/import-history" && lead(person))
@@ -1472,12 +1477,19 @@ const profileOnlyImportFields = new Set([
   "joining_status", "preferred_location",
 ]);
 
-function Manual({ request, numbered }: { request: Request; numbered: boolean }) {
+const joinedFormFields = [
+  ["name", "Full name"], ["phone", "Primary mobile"], ["email", "Email"], ["city", "City"],
+  ["current_salary", "Salary"], ["interview_date", "Interview date"], ["joined_on", "Joined date"],
+  ["joining_date", "Joining date"],
+] as const;
+const joinedDateFields = new Set<string>(["interview_date", "joined_on", "joining_date"]);
+
+function Manual({ request, numbered, joined = false }: { request: Request; numbered: boolean; joined?: boolean }) {
   const [state, setState] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <Title title={numbered ? "Create lead" : "Add Candidate"} />
+      <Title title={joined ? "Add Joined Candidate" : numbered ? "Create lead" : "Add Candidate"} />
       <Card className="max-w-3xl p-6">
         <form
           onSubmit={async (event) => {
@@ -1488,12 +1500,15 @@ function Manual({ request, numbered }: { request: Request; numbered: boolean }) 
             setBusy(true);
             setState("");
             try {
-              const result = numbered
-                ? await request<{ outcome: string; customer_id?: string }>("create_numbered_lead", input)
-                : { outcome: await request<string>("create", input), customer_id: undefined };
+              const result = joined
+                ? await request<{ outcome: string; customer_id?: string }>("phase2_joined_candidate_create", input)
+                : numbered
+                  ? await request<{ outcome: string; customer_id?: string }>("create_numbered_lead", input)
+                  : { outcome: await request<string>("create", input), customer_id: undefined };
               if (result.customer_id) form.reset();
               setState({
-                created: result.customer_id ? `Lead saved with Candidate ID ${result.customer_id}.` : "Candidate saved.",
+                created: joined && result.customer_id ? `Joined candidate saved with Candidate ID ${result.customer_id}.`
+                  : result.customer_id ? `Lead saved with Candidate ID ${result.customer_id}.` : "Candidate saved.",
                 review: "Submitted for duplicate review.",
                 submitted: "Lead submitted.",
                 invalid: "Enter a valid name and at least one contact method.",
@@ -1506,19 +1521,20 @@ function Manual({ request, numbered }: { request: Request; numbered: boolean }) 
           }}
         >
           <div className="grid gap-4 md:grid-cols-2">
-            {mappings.slice(0, 14).map(([field, label]) => (
+            {(joined ? joinedFormFields : mappings.slice(0, 14)).map(([field, label]) => (
               <label className="grid gap-1 text-sm font-medium" key={field}>
                 {label}
                 <Input
                   name={field}
-                  required={field === "name"}
-                  maxLength={field === "email" ? 254 : 160}
+                  type={joinedDateFields.has(field) ? "date" : undefined}
+                  required={field === "name" || (joined && field === "joined_on")}
+                  maxLength={joinedDateFields.has(field) ? undefined : field === "email" ? 254 : 160}
                 />
               </label>
             ))}
           </div>
           <Button className="mt-5" disabled={busy}>
-            {numbered ? "Save lead" : "Save candidate"}
+            {joined ? "Save joined candidate" : numbered ? "Save lead" : "Save candidate"}
           </Button>
           {state && message(state)}
         </form>
@@ -1965,8 +1981,17 @@ type PipelineRow = {
   candidate_name: string;
   company: string | null;
   role_title: string | null;
+  city?: string | null;
+  salary?: string | number | null;
+  recruiter?: string | null;
+  team_leader?: string | null;
   interview_at?: string;
   joined_on?: string | null;
+  interview_date?: string | null;
+  joining_date?: string | null;
+  mobile?: string | null;
+  email?: string | null;
+  management_entry?: boolean;
   sort_day?: string;
   credited?: boolean;
   can_open?: boolean;
@@ -1975,7 +2000,7 @@ const interviewTime = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium", timeStyle: "short", timeZone: callbackTimeZone,
 });
 
-function RecruitmentPipeline({ request, joined }: { request: Request; joined: boolean }) {
+function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Request; joined: boolean; canAddCandidate?: boolean }) {
   const [dates, setDates] = useState<{ from?: string; to?: string }>({});
   const [pages, setPages] = useState<{ cursor_date: string; cursor_id: string }[]>([]);
   const state = useLoad<PipelineRow[]>(request, joined ? "phase2_joined_candidates" : "phase2_interviews",
@@ -1983,7 +2008,7 @@ function RecruitmentPipeline({ request, joined }: { request: Request; joined: bo
   const [filterError, setFilterError] = useState("");
   const rows = state.data ?? [];
   return <>
-    <Title title={joined ? "Joined Candidates" : "Interviews"} />
+    <Title title={joined ? "Joined Candidates" : "Interviews"} action={joined && canAddCandidate ? <Button asChild><a href="/crm/candidates/new?joined=1">Add Candidate</a></Button> : undefined} />
     {!joined && <Card className="mb-4 p-4">
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
@@ -2007,8 +2032,10 @@ function RecruitmentPipeline({ request, joined }: { request: Request; joined: bo
         <table className="w-full min-w-[36rem] text-left text-sm">
           <thead className="border-b bg-slate-50">
             <tr>
-              <th className="p-4">Candidate</th><th className="p-4">Company and role</th>
+              <th className="p-4">Candidate</th><th className="p-4">Mobile</th><th className="p-4">Email</th><th className="p-4">City</th><th className="p-4">Salary</th><th className="p-4">Company and role</th>
+              {joined && <th className="p-4">Interview date</th>}
               <th className="p-4">{joined ? "Joined on" : "Interview (IST)"}</th>
+              {joined && <th className="p-4">Joining date</th>}
               {joined && <th className="p-4">Incentive credit</th>}
             </tr>
           </thead>
@@ -2019,11 +2046,18 @@ function RecruitmentPipeline({ request, joined }: { request: Request; joined: bo
                 {row.can_open === false ? row.candidate_name :
                   <a className="font-medium text-blue-700" href={"/crm/candidates/" + row.candidate_id}>{row.candidate_name}</a>}
               </td>
+              <td className="p-4">{row.mobile || "—"}</td>
+              <td className="p-4">{row.email || "—"}</td>
+              <td className="p-4">{row.city || "—"}</td>
+              <td className="p-4">{row.salary || "—"}</td>
               <td className="p-4">{row.company || "—"}{row.role_title && <div className="text-slate-600">{row.role_title}</div>}</td>
+              {joined && <td className="p-4">{row.interview_date || "—"}</td>}
               <td className="p-4">{joined ? row.joined_on || "Date not recorded" :
                 row.interview_at && interviewTime.format(new Date(row.interview_at))}</td>
+              {joined && <td className="p-4">{row.joining_date || "—"}</td>}
               {joined && <td className="p-4">
                 {row.credited ? <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-900">Credited to you</span> :
+                  row.management_entry ? <span className="text-slate-600">Added by Management</span> :
                   <span className="text-slate-600">Awaiting confirmation</span>}
               </td>}
             </tr>)}
