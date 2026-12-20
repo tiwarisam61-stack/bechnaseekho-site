@@ -81,6 +81,14 @@ class DialerActivity : Activity() {
     @Volatile private var refreshToken: String? = null
     @Volatile private var tokenRenewAt = 0L
     private var pendingRestore: SessionVault.Saved? = null
+    private var powerMode = false
+    private var powerQueue = ""
+    private var powerPromptedFor: String? = null
+    private var powerCountdown: Runnable? = null
+    private var powerResumeOnOpen = false
+    private lateinit var powerButton: Button
+    private lateinit var powerNext: Button
+    private lateinit var powerStatus: TextView
     private data class FirebaseSession(val idToken: String, val refreshToken: String?, val lifetimeSeconds: Long)
     private var deviceKey = ""
     private var commandId: String? = null
@@ -147,8 +155,10 @@ class DialerActivity : Activity() {
                     preferences.edit().remove(reportKey).apply()
                 }
                 pending.optString("outcome_sync_feedback").takeIf { it.isNotBlank() }?.let {
-                    if (it == "Outcome saved to CRM." && preferences.getString(outcomeKey, null) == savedOutcome)
+                    if (it == "Outcome saved to CRM." && preferences.getString(outcomeKey, null) == savedOutcome) {
                         preferences.edit().remove(outcomeKey).apply()
+                        if (powerMode) startPowerCountdown()
+                    }
                     requestFeedback = it
                 }
                 if (pushToken != null && pendingPushToken == pushToken) {
@@ -161,6 +171,17 @@ class DialerActivity : Activity() {
                 commandId = id
                 outcomeRequest = pending.optJSONObject("outcome_request")
                 renderInbox(pending)
+                // In power dialing, ask for the outcome as soon as the call has ended.
+                outcomeRequest?.let { request ->
+                    val requestId = request.optString("id")
+                    val inCall = runCatching { getSystemService(TelecomManager::class.java)?.isInCall == true }.getOrDefault(false)
+                    if (powerMode && foreground && callObserver == null && !inCall && powerPromptedFor != requestId &&
+                        !preferences.contains(outcomeKey) && !preferences.contains(reportKey)) {
+                        powerPromptedFor = requestId
+                        powerStatus.text = "Call ended. Save the outcome to continue."
+                        editOutcome(request)
+                    }
+                }
                 renderConnection("Phone Connected", true)
                 status.text = when {
                     preferences.contains(outcomeKey) -> requestFeedback ?: "Call outcome waiting to sync"
@@ -171,6 +192,7 @@ class DialerActivity : Activity() {
                 }
             }, onFailure = { error ->
                 if ((error as? DialerError)?.httpStatus == 403) {
+                    stopPower("")
                     getPreferences(MODE_PRIVATE).edit().remove(pairingPreference).apply()
                     deviceKey = ""
                     commandId = null
@@ -316,6 +338,7 @@ class DialerActivity : Activity() {
             }
         }
         resetSession = { message ->
+                stopPower("")
                 SessionVault.clear(this)
                 pendingRestore = null
                 refreshToken = null
@@ -408,6 +431,21 @@ class DialerActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = rounded(0xffffffff.toInt(), dp(14))
         }
+        powerButton = Button(this).apply {
+            text = "Start power dialing"
+            setOnClickListener { if (powerMode) stopPower("Power dialing stopped.") else startPower() }
+        }
+        powerNext = Button(this).apply {
+            text = "Call next lead now"
+            setOnClickListener { nextPowerCall() }
+        }
+        powerStatus = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 15f
+            setTextColor(0xff0b5d33.toInt())
+            setPadding(0, dp(6), 0, dp(6))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         deviceHealth = TextView(this).apply {
             gravity = Gravity.CENTER
             setTextColor(0xff355277.toInt())
@@ -424,6 +462,7 @@ class DialerActivity : Activity() {
         for ((button, color) in listOf(
             signInButton to 0xff2455cf.toInt(), pair to 0xff2455cf.toInt(),
             open to 0xff1559ce.toInt(), reject to 0xffa02838.toInt(),
+            powerButton to 0xff0b7a3e.toInt(), powerNext to 0xff0b7a3e.toInt(),
             messageAction to 0xff08735a.toInt(), followUpAction to 0xff6945b5.toInt()
         )) {
             button.backgroundTintList = ColorStateList.valueOf(color)
@@ -449,6 +488,9 @@ class DialerActivity : Activity() {
             }
         }
         pairing.addView(deviceHealth)
+        pairing.addView(powerButton)
+        pairing.addView(powerNext)
+        pairing.addView(powerStatus)
         pairing.addView(pendingRequests)
         pairing.addView(open)
         pairing.addView(reject)
@@ -474,6 +516,8 @@ class DialerActivity : Activity() {
             deviceHealth.visibility = if (connected) View.VISIBLE else View.GONE
             pendingRequests.visibility = deviceHealth.visibility
             testConnection.visibility = deviceHealth.visibility
+            powerButton.visibility = deviceHealth.visibility
+            powerStatus.visibility = deviceHealth.visibility
             renderRequestActions()
         }
         renderConnection(null, false)
@@ -559,6 +603,10 @@ class DialerActivity : Activity() {
         foreground = true
         handler.post(poll)
         refreshPushToken()
+        if (powerMode && powerResumeOnOpen) {
+            powerResumeOnOpen = false
+            startPowerCountdown()
+        }
     }
 
     private fun showPhoneRole() {
@@ -884,6 +932,107 @@ class DialerActivity : Activity() {
         followUpAction.visibility = if (awaitingOutcome && callObserver == null) View.VISIBLE else View.GONE
         followUpAction.isEnabled = followUpAction.visibility == View.VISIBLE && !busy
         testConnection.isEnabled = !busy
+        powerButton.text = if (powerMode) "Stop power dialing" else "Start power dialing"
+        powerButton.isEnabled = !busy || powerMode
+        powerNext.visibility = if (powerMode && powerButton.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        powerNext.isEnabled = !busy && !pending && callObserver == null
+    }
+
+    private fun startPower() {
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE), PHONE_PERMISSION)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Start power dialing?")
+            .setMessage("CareerSync will call your queued leads one after another on this phone's SIM. " +
+                "After each call, save the outcome; the next call starts 5 seconds later. Tap Stop at any time.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Start") { _, _ ->
+                powerMode = true
+                powerQueue = java.util.UUID.randomUUID().toString()
+                powerPromptedFor = null
+                renderRequestActions()
+                nextPowerCall()
+            }
+            .show()
+    }
+
+    private fun stopPower(message: String) {
+        powerCountdown?.let(handler::removeCallbacks)
+        powerCountdown = null
+        powerResumeOnOpen = false
+        powerMode = false
+        if (::powerStatus.isInitialized) {
+            powerStatus.text = message
+            renderRequestActions()
+        }
+    }
+
+    private fun startPowerCountdown(seconds: Int = 5) {
+        powerCountdown?.let(handler::removeCallbacks)
+        var left = seconds
+        val tick = object : Runnable {
+            override fun run() {
+                if (!powerMode || powerCountdown !== this) return
+                if (!foreground) {
+                    powerCountdown = null
+                    powerResumeOnOpen = true
+                    return
+                }
+                if (left <= 0) {
+                    powerCountdown = null
+                    nextPowerCall()
+                    return
+                }
+                powerStatus.text = "Next call in $left s · tap Stop power dialing to pause"
+                left -= 1
+                handler.postDelayed(this, 1000)
+            }
+        }
+        powerCountdown = tick
+        handler.post(tick)
+    }
+
+    private fun nextPowerCall() {
+        powerCountdown?.let(handler::removeCallbacks)
+        powerCountdown = null
+        if (!powerMode) return
+        if (!foreground) {
+            powerResumeOnOpen = true
+            return
+        }
+        val preferences = getPreferences(MODE_PRIVATE)
+        if (callObserver != null || commandId != null || preferences.contains("sim:$pairingPreference") ||
+            preferences.contains("outcome:$pairingPreference")) {
+            powerStatus.text = "Waiting for the last call to finish syncing…"
+            startPowerCountdown(3)
+            return
+        }
+        powerStatus.text = "Finding your next lead…"
+        execute({ crm("next", extra = JSONObject().put("queue_id", powerQueue)) }, { reply ->
+            if (!powerMode) return@execute
+            val skipped = reply.optJSONArray("skipped")?.length() ?: 0
+            val skippedNote = if (skipped > 0) "\nSkipped $skipped lead(s) that can't be called from this phone right now." else ""
+            when (reply.optString("state")) {
+                "queued" -> {
+                    val id = reply.getString("id")
+                    powerStatus.text = "Calling ${reply.optString("candidate_code")} · ${reply.optString("candidate_name")}$skippedNote"
+                    commandId = id
+                    dialSelectedRequest(id)
+                }
+                "call_in_progress" -> powerStatus.text = "Finish the current call first."
+                "outcome_needed" -> {
+                    powerStatus.text = "Save the last call's outcome to continue."
+                    outcomeRequest?.let { powerPromptedFor = it.optString("id"); editOutcome(it) }
+                }
+                "empty" -> stopPower("No more leads in your queue.$skippedNote")
+                else -> powerStatus.text = "Skipped $skipped leads that can't be called from this phone right now. " +
+                    "Tap Call next lead now to keep going."
+            }
+        }, onFailure = { error ->
+            powerStatus.text = (error as? DialerError)?.message ?: "Could not get the next lead. Tap Call next lead now to retry."
+        })
     }
 
     private fun <T> execute(task: () -> T, success: (T) -> Unit) = execute(task, success, null)

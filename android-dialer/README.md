@@ -23,6 +23,10 @@ After desktop approval the server also returns a ten-minute Firebase custom toke
 
 The saved sign-in ends when the recruiter taps **Sign out**, when Firebase refuses the refresh (account disabled, deleted or its tokens revoked), or when the CRM no longer accepts the account as a Recruiter. Unpairing from desktop still revokes the phone's device key immediately; the phone then asks only for a new pairing code. If the custom token is unavailable the app falls back to the previous one-hour desktop session.
 
+## Power dialing (0.22+)
+
+**Start power dialing** asks the server (`phase3_android_next`) for the recruiter's next lead from the same queue the desktop uses. The server reserves it with `phase2_call_start` and queues one request with `phase3_android_queue`, so assignment, Do Not Call, restrictions, callbacks, interviews, attempt limits and the staging test-number allowlist all still apply. A lead that cannot be handed off is rolled back and passed over for this power session (at most ten per request). The phone redeems the request and places the SIM call straight away. When the call ends, it opens the outcome form. Five seconds after the outcome syncs, it calls the next lead. The server hands out one call at a time: a waiting request is returned again, an open call reports `call_in_progress`, and an unsaved outcome reports `outcome_needed`. Power dialing only advances while the app is open; **Stop power dialing** pauses it at any point.
+
 ## Recording
 
 Keep recording out of this pilot. Android restricts direct capture of SIM call audio to privileged preinstalled apps with the required permission. A manufacturer-provided recording function may vary by device, region and software version. Treat that as a separate feasibility check on the exact handset. Obtain privacy and jurisdiction-specific legal review, define notice, affirmative consent, access controls and retention, and verify the user can decline before considering verification with consenting participants. See [Android audio input sharing](https://developer.android.com/media/platform/sharing-audio-input).
