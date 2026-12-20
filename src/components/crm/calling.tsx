@@ -14,6 +14,18 @@ const outcomes = ["Answered", "Not Answered", "Busy", "Callback Requested", "Int
 const time = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: callbackTimeZone });
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Please try again.";
 
+// Why the server refused a call or message request ("test_number_required" plus a reason).
+export function contactBlockText(reason?: string) {
+  switch (reason) {
+    case "no_phone": return "This lead has no mobile number, so it can't be called or messaged.";
+    case "invalid_phone": return "This lead's mobile number isn't a valid 10-digit Indian number. It needs to be corrected before calling or messaging.";
+    case "multiple_phones": return "This lead has more than one mobile number. Keep only the number to use before calling or messaging.";
+    case "live_off": return "Live calling and messaging are switched off on staging. Only approved test numbers can be used right now.";
+    case "channel_not_allowed": return "This lead can't be contacted this way.";
+    default: return "This lead can't be called or messaged from the CRM right now.";
+  }
+}
+
 const testChannels = [["call", "Calls"], ["sms", "SMS"], ["whatsapp", "WhatsApp"]] as const;
 type TestChannel = (typeof testChannels)[number][0];
 type TestApproval = { state: string; last_four?: string; phone_version?: string; channels?: TestChannel[] };
@@ -148,8 +160,9 @@ function StagingDialer({ request, id, claim, disabled }: { request: Request; id:
     setPending(true);
     setMessage("");
     try {
-      const result = await request<{ state?: string; notification?: string }>("phase3_android_queue", { id, claim_id: claim });
+      const result = await request<{ state?: string; notification?: string; reason?: string }>("phase3_android_queue", { id, claim_id: claim });
       if (result.notification === "unavailable") setMessage("Notification unavailable. Open CareerSync Dialer on the phone to check for the request.");
+      else if (result?.state === "test_number_required") setMessage(contactBlockText(result.reason));
       else if (result?.state) setMessage(states[result.state]);
     } catch (error) {
       setMessage(errorText(error));
@@ -210,7 +223,7 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
     setError("");
     setFeedback("");
     try {
-      const response = await request<{ state?: string; notification?: string }>(
+      const response = await request<{ state?: string; notification?: string; reason?: string }>(
         "phase3_android_queue_message", { id, channel, template_id: templateId || undefined },
       );
       if (response.state === "queued") {
@@ -218,7 +231,7 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
           ? "Draft request queued. Open CareerSync Dialer on the phone."
           : "Draft request sent to CareerSync Dialer.");
       } else if (response.state === "offline") setError("Connect the recruiter’s paired phone to CareerSync Dialer.");
-      else if (response.state === "test_number_required") setError("This lead needs an approved staging test number.");
+      else if (response.state === "test_number_required") setError(contactBlockText(response.reason));
       else setError("The phone could not receive this draft request.");
       status.reload();
     } catch (reason) { setError(errorText(reason)); }
@@ -235,7 +248,8 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
       setOutcome("");
       setOpen(true);
       try {
-        await request("phase3_android_queue", { id, claim_id: result.claim_id });
+        const queued = await request<{ state?: string; reason?: string }>("phase3_android_queue", { id, claim_id: result.claim_id });
+        if (queued?.state === "test_number_required") setError(contactBlockText(queued.reason));
       } catch {
         setError("The lead is reserved. Check the paired phone before sending a test call.");
       }
