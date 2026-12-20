@@ -17,6 +17,12 @@ The recruiter works from the existing desktop CRM. The standalone Android compan
 
 Primary references: [Android TelecomManager](https://developer.android.com/reference/android/telecom/TelecomManager), [InCallService and the default dialer role](https://developer.android.com/reference/android/telecom/InCallService), [background activity restrictions](https://developer.android.com/guide/components/activities/background-starts), [foreground service restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start), [Google Play call-log policy](https://support.google.com/googleplay/android-developer/answer/10208820), [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api), [Firebase Spark pricing](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans).
 
+## Staying signed in (0.21+)
+
+After desktop approval the server also returns a ten-minute Firebase custom token for the approved recruiter (minted with the staging sender credential). The phone exchanges it for its own Firebase session and keeps only the refresh token, encrypted with a non-exportable Android Keystore key (backups stay disabled). On launch the app renews the ID token, rechecks the recruiter role with the CRM, and reuses the saved pairing, so restarts and reboots need no new codes. The ID token is renewed automatically before it expires and once more after any 401.
+
+The saved sign-in ends when the recruiter taps **Sign out**, when Firebase refuses the refresh (account disabled, deleted or its tokens revoked), or when the CRM no longer accepts the account as a Recruiter. Unpairing from desktop still revokes the phone's device key immediately; the phone then asks only for a new pairing code. If the custom token is unavailable the app falls back to the previous one-hour desktop session.
+
 ## Recording
 
 Keep recording out of this pilot. Android restricts direct capture of SIM call audio to privileged preinstalled apps with the required permission. A manufacturer-provided recording function may vary by device, region and software version. Treat that as a separate feasibility check on the exact handset. Obtain privacy and jurisdiction-specific legal review, define notice, affirmative consent, access controls and retention, and verify the user can decline before considering verification with consenting participants. See [Android audio input sharing](https://developer.android.com/media/platform/sharing-audio-input).

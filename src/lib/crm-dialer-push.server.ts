@@ -22,8 +22,9 @@ export function stagingDialerPushConfigured() {
   return Boolean(credentialSource());
 }
 
-async function accessToken(source: NonNullable<ReturnType<typeof credentialSource>>) {
-  if (cached?.source === source.value && cached.expiresAt > Date.now() + 60_000) return cached.token;
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+async function stagingServiceAccount(source: NonNullable<ReturnType<typeof credentialSource>>) {
   const raw = source.kind === "hosted" ? Buffer.from(source.value, "base64").toString("utf8")
     : await readFile(source.value, "utf8");
   const account = JSON.parse(raw) as {
@@ -33,7 +34,34 @@ async function accessToken(source: NonNullable<ReturnType<typeof credentialSourc
     !account.client_email?.endsWith("@" + project + ".iam.gserviceaccount.com") || !account.private_key) {
     throw new Error("Invalid staging FCM sender credential");
   }
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return account as { client_email: string; private_key: string };
+}
+
+/**
+ * Mints a one-hour Firebase custom token for an already-verified staging recruiter, so the
+ * Dialer can exchange it for its own Firebase session (with a refresh token) and stay signed
+ * in. Every CRM request still carries a Firebase ID token that the API verifies as before.
+ */
+export async function mintStagingDialerCustomToken(uid: string) {
+  const source = credentialSource();
+  if (!source || !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return undefined;
+  try {
+    const account = await stagingServiceAccount(source);
+    const issued = Math.floor(Date.now() / 1000);
+    const jwt = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({
+      iss: account.client_email, sub: account.client_email,
+      aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+      iat: issued, exp: issued + 600, uid,
+    });
+    return jwt + "." + createSign("RSA-SHA256").update(jwt).sign(account.private_key, "base64url");
+  } catch {
+    return undefined;
+  }
+}
+
+async function accessToken(source: NonNullable<ReturnType<typeof credentialSource>>) {
+  if (cached?.source === source.value && cached.expiresAt > Date.now() + 60_000) return cached.token;
+  const account = await stagingServiceAccount(source);
   const issued = Math.floor(Date.now() / 1000);
   const jwt = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({
     iss: account.client_email, scope: messagingScope, aud: tokenUrl, iat: issued, exp: issued + 300,

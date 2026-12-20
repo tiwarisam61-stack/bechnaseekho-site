@@ -77,7 +77,11 @@ class DialerActivity : Activity() {
     private lateinit var switchAccount: Button
     private lateinit var pushStatus: TextView
     private lateinit var enablePush: Button
-    private var idToken = ""
+    @Volatile private var idToken = ""
+    @Volatile private var refreshToken: String? = null
+    @Volatile private var tokenRenewAt = 0L
+    private var pendingRestore: SessionVault.Saved? = null
+    private data class FirebaseSession(val idToken: String, val refreshToken: String?, val lifetimeSeconds: Long)
     private var deviceKey = ""
     private var commandId: String? = null
     private var messageId: String? = null
@@ -102,7 +106,10 @@ class DialerActivity : Activity() {
     private val poll = object : Runnable {
         override fun run() {
             if (!foreground) return
-            if (!busy && idToken.isEmpty()) desktopRequest?.let(::checkDesktopSignIn)
+            if (!busy && idToken.isEmpty()) {
+                val restore = pendingRestore
+                if (restore != null) restoreSession(restore) else desktopRequest?.let(::checkDesktopSignIn)
+            }
             val pushToken = pendingPushToken
             val reportKey = "sim:$pairingPreference"
             val outcomeKey = "outcome:$pairingPreference"
@@ -257,7 +264,11 @@ class DialerActivity : Activity() {
             val payload = JSONObject(String(Base64.decode(jwt.split('.')[1], base64Flags), Charsets.UTF_8))
             pairingPreference = "device:${payload.getString("sub")}"
             deviceKey = getPreferences(MODE_PRIVATE).getString(pairingPreference, "").orEmpty()
-            account.text = "Signed in as $name"
+            val remembered = refreshToken?.let { token ->
+                runCatching { SessionVault.save(this, SessionVault.Saved(token, payload.getString("sub"), name)) }.isSuccess
+            } == true
+            account.text = "Signed in as $name" +
+                if (remembered) "\nStays signed in on this phone until you tap Sign out." else ""
             login.visibility = View.GONE
             pairing.visibility = View.VISIBLE
             val savedPairing = deviceKey.isNotEmpty()
@@ -296,7 +307,7 @@ class DialerActivity : Activity() {
                 reveal.isChecked = false
                 status.text = "Signing in…"
                 execute({
-                    val jwt = signIn(address, pass)
+                    val jwt = adopt(signIn(address, pass))
                     verifiedRecruiter(jwt)
                     jwt
                 }, { jwt ->
@@ -305,6 +316,10 @@ class DialerActivity : Activity() {
             }
         }
         resetSession = { message ->
+                SessionVault.clear(this)
+                pendingRestore = null
+                refreshToken = null
+                tokenRenewAt = 0L
                 idToken = ""
                 deviceKey = ""
                 pairingPreference = ""
@@ -348,8 +363,8 @@ class DialerActivity : Activity() {
                 }
                 status.text = "Pairing phone…"
                 execute({
-                    post(JSONObject().put("operation", "phase3_android_bind")
-                        .put("input", JSONObject().put("code", pairingCode)), idToken).getString("device_key")
+                    authed(JSONObject().put("operation", "phase3_android_bind")
+                        .put("input", JSONObject().put("code", pairingCode))).getString("device_key")
                 }, { device ->
                     deviceKey = device
                     getPreferences(MODE_PRIVATE).edit().putString(pairingPreference, device).apply()
@@ -466,6 +481,32 @@ class DialerActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         root.requestFocus()
+        SessionVault.load(this)?.let(::restoreSession)
+    }
+
+    /** Signs the saved recruiter back in after an app restart or phone reboot. */
+    private fun restoreSession(saved: SessionVault.Saved) {
+        pendingRestore = saved
+        refreshToken = saved.refreshToken
+        tokenRenewAt = 0L
+        status.text = "Restoring your sign-in…"
+        execute({
+            val jwt = freshToken()
+            Pair(jwt, verifiedRecruiter(jwt))
+        }, { (jwt, label) ->
+            if (pendingRestore !== saved) return@execute
+            pendingRestore = null
+            showPairing?.invoke(jwt, label.ifBlank { saved.label })
+        }, onFailure = { error ->
+            idToken = ""
+            val status401or403 = (error as? DialerError)?.httpStatus.let { it == 401 || it == 403 }
+            if (status401or403) {
+                resetSession("Your saved sign-in has ended. Sign in again." +
+                    ((error as? DialerError)?.message?.let { "\n$it" } ?: ""))
+            } else {
+                status.text = "Could not reach staging to restore your sign-in. Retrying…"
+            }
+        })
     }
 
     private fun beginDesktopSignIn() {
@@ -485,7 +526,15 @@ class DialerActivity : Activity() {
         }
         execute({
             val reply = post(JSONObject().put("proof", attempt.proof), "", desktopClaim = true)
-            val jwt = reply.optString("idToken")
+            val desktopToken = reply.optString("idToken")
+            val customToken = reply.optString("customToken")
+            val jwt = when {
+                desktopToken.isBlank() -> ""
+                // Exchange for this phone's own Firebase session so it can stay signed in.
+                customToken.isNotBlank() -> runCatching { adopt(exchangeCustomToken(customToken)) }
+                    .getOrElse { adopt(FirebaseSession(desktopToken, null, 3000)) }
+                else -> adopt(FirebaseSession(desktopToken, null, 3000))
+            }
             if (jwt.isBlank()) null else Pair(jwt, verifiedRecruiter(jwt))
         }, { session ->
             if (session != null && desktopRequest == attempt) {
@@ -718,7 +767,7 @@ class DialerActivity : Activity() {
             if (!key.startsWith(prefix) || value !is String) continue
             runCatching {
                 val payload = JSONObject(value)
-                if (post(payload, idToken).optString("state") == "recorded") {
+                if (authed(payload).optString("state") == "recorded") {
                     CareerSyncInCallService.ackTelemetry(outbox, key, value)
                 }
             }
@@ -903,11 +952,76 @@ class DialerActivity : Activity() {
         it.name == FirebaseApp.DEFAULT_APP_NAME && it.options.projectId == "careersync-crm-staging"
     }
 
-    private fun signIn(email: String, password: String): String {
+    private fun signIn(email: String, password: String): FirebaseSession = firebase(
+        "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword", "application/json; charset=UTF-8",
+        JSONObject().put("email", email).put("password", password).put("returnSecureToken", true).toString()
+    ) { reason, responseStatus ->
+        when (reason) {
+            "INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "EMAIL_NOT_FOUND", "INVALID_EMAIL" ->
+                "Firebase did not accept this email or password. Check both and try again."
+            "USER_DISABLED" -> "This recruiter account is disabled. Contact your CRM administrator."
+            "TOO_MANY_ATTEMPTS_TRY_LATER" -> "Firebase temporarily limited sign-in attempts. Try again later."
+            else -> "Firebase sign-in failed (HTTP $responseStatus). Contact your CRM administrator."
+        }
+    }.let { session(it, "idToken", "refreshToken", "expiresIn") }
+
+    private fun exchangeCustomToken(customToken: String): FirebaseSession = firebase(
+        "https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken", "application/json; charset=UTF-8",
+        JSONObject().put("token", customToken).put("returnSecureToken", true).toString()
+    ) { _, responseStatus -> "Firebase could not start the phone session (HTTP $responseStatus)." }
+        .let { session(it, "idToken", "refreshToken", "expiresIn") }
+
+    /** Renews the one-hour Firebase ID token from the saved refresh token. */
+    private fun renewSession(token: String): FirebaseSession = firebase(
+        "https://securetoken.googleapis.com/v1/token", "application/x-www-form-urlencoded",
+        "grant_type=refresh_token&refresh_token=" + Uri.encode(token)
+    ) { reason, responseStatus ->
+        if (reason in listOf("TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND", "INVALID_REFRESH_TOKEN",
+                "INVALID_GRANT_TYPE", "MISSING_REFRESH_TOKEN", "PROJECT_NUMBER_MISMATCH"))
+            throw DialerError("Your recruiter sign-in has ended or the account was changed.", 401)
+        "Firebase could not renew the sign-in (HTTP $responseStatus). Retrying…"
+    }.let { session(it, "id_token", "refresh_token", "expires_in") }
+
+    private fun session(reply: JSONObject, id: String, refresh: String, lifetime: String): FirebaseSession {
+        val token = reply.optString(id)
+        if (token.isEmpty()) throw DialerError("Firebase did not return a sign-in session.")
+        return FirebaseSession(token, reply.optString(refresh).ifBlank { null },
+            reply.optString(lifetime).toLongOrNull() ?: 3600L)
+    }
+
+    /** Makes this the current session; returns its ID token. */
+    private fun adopt(session: FirebaseSession): String {
+        idToken = session.idToken
+        if (session.refreshToken != null) refreshToken = session.refreshToken
+        tokenRenewAt = SystemClock.elapsedRealtime() + (session.lifetimeSeconds - 300).coerceAtLeast(60) * 1000
+        return session.idToken
+    }
+
+    /** Returns a usable ID token, renewing it first when it is near expiry (worker thread only). */
+    @Synchronized
+    private fun freshToken(force: Boolean = false): String {
+        val saved = refreshToken ?: return idToken
+        if (!force && idToken.isNotEmpty() && SystemClock.elapsedRealtime() < tokenRenewAt) return idToken
+        val renewed = renewSession(saved)
+        adopt(renewed)
+        if (renewed.refreshToken != null && renewed.refreshToken != saved) {
+            SessionVault.load(this)?.let { runCatching { SessionVault.save(this, it.copy(refreshToken = renewed.refreshToken)) } }
+        }
+        return renewed.idToken
+    }
+
+    /** Posts with the recruiter's Firebase session, renewing it once if the CRM reports it expired. */
+    private fun authed(body: JSONObject): JSONObject = try {
+        post(body, freshToken())
+    } catch (error: DialerError) {
+        if (error.httpStatus != 401 || refreshToken == null) throw error
+        post(body, freshToken(force = true))
+    }
+
+    private fun firebase(url: String, contentType: String, body: String,
+                         failure: (String?, Int) -> String): JSONObject {
         val app = stagingFirebase() ?: throw DialerError("This APK is missing its staging configuration.")
-        val authKey = app.options.apiKey
-        val endpoint = Uri.parse("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword")
-            .buildUpon().appendQueryParameter("key", authKey).build()
+        val endpoint = Uri.parse(url).buildUpon().appendQueryParameter("key", app.options.apiKey).build()
         val connection = URL(endpoint.toString()).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -915,25 +1029,16 @@ class DialerActivity : Activity() {
             connection.connectTimeout = 8000
             connection.readTimeout = 12000
             connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            val payload = JSONObject().put("email", email).put("password", password).put("returnSecureToken", true)
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            connection.setRequestProperty("Content-Type", contentType)
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val responseStatus = connection.responseCode
             if (responseStatus != 200) {
                 val reason = connection.errorStream?.bufferedReader()?.use { reader ->
                     runCatching { JSONObject(reader.readText()).optJSONObject("error")?.optString("message") }.getOrNull()
                 }?.substringBefore(" : ")
-                throw DialerError(when (reason) {
-                    "INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "EMAIL_NOT_FOUND", "INVALID_EMAIL" ->
-                        "Firebase did not accept this email or password. Check both and try again."
-                    "USER_DISABLED" -> "This recruiter account is disabled. Contact your CRM administrator."
-                    "TOO_MANY_ATTEMPTS_TRY_LATER" -> "Firebase temporarily limited sign-in attempts. Try again later."
-                    else -> "Firebase sign-in failed (HTTP $responseStatus). Contact your CRM administrator."
-                })
+                throw DialerError(failure(reason, responseStatus))
             }
-            val token = connection.inputStream.bufferedReader().use { JSONObject(it.readText()).optString("idToken") }
-            if (token.isEmpty()) throw DialerError("Firebase did not return a sign-in session.")
-            return token
+            return connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
         } catch (error: IOException) {
             throw DialerError("Unable to reach Firebase. Check your internet connection and try again.")
         } finally {
@@ -944,7 +1049,7 @@ class DialerActivity : Activity() {
     private fun crm(action: String, commandId: String? = null, extra: JSONObject = JSONObject()): JSONObject {
         val input = extra.put("device_key", deviceKey)
         if (commandId != null) input.put("command_id", commandId)
-        return post(JSONObject().put("operation", "phase3_android_" + action).put("input", input), idToken)
+        return authed(JSONObject().put("operation", "phase3_android_" + action).put("input", input))
     }
 
     private fun post(body: JSONObject, token: String, desktopClaim: Boolean = false): JSONObject {

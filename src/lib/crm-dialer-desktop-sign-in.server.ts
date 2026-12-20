@@ -34,5 +34,16 @@ export async function dialerDesktopSignIn(input: Record<string, unknown>, actor?
   decipher.setAAD(Buffer.from(code));
   decipher.setAuthTag(sealed.subarray(12, 28));
   const idToken = Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString("utf8");
-  return reply(200, { idToken });
+  // The sealed token was verified when the recruiter approved this phone on desktop.
+  const uid = (() => {
+    try {
+      const claims = JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8"));
+      return typeof claims.sub === "string" && claims.aud === "careersync-crm-staging" ? claims.sub : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const { mintStagingDialerCustomToken } = await import("@/lib/crm-dialer-push.server");
+  const customToken = uid ? await mintStagingDialerCustomToken(uid) : undefined;
+  return reply(200, customToken ? { idToken, customToken } : { idToken });
 }
