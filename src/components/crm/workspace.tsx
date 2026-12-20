@@ -767,6 +767,56 @@ function RealTimePanel({ request }: { request: Request }) {
   </>;
 }
 
+type TodayEntry = {
+  id?: string; candidate_id: string; candidate_code: string; candidate_name: string;
+  scheduled_at?: string; interview_at?: string; company?: string; role_title?: string;
+};
+type TodayPanel = { day: string; callbacks: TodayEntry[]; interviews: TodayEntry[]; outcomes_due: TodayEntry[] };
+const todayTime = new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: callbackTimeZone });
+
+// The recruiter's day at a glance: today's callbacks, today's interviews and interviews waiting for an outcome,
+// for candidates currently assigned to them (phase2_recruiter_today). Each row opens the candidate.
+function RecruiterToday({ request }: { request: Request }) {
+  const state = useLoad<TodayPanel>(request, "phase2_recruiter_today", "", 60000);
+  const data = state.data;
+  const now = Date.now();
+  const section = (title: string, rows: TodayEntry[], empty: string, render: (row: TodayEntry) => ReactNode, tone: string) => (
+    <section className={"rounded-lg p-4 " + tone} aria-label={title}>
+      <h3 className="flex items-center justify-between text-sm font-semibold">{title}<span className="tabular-nums">{rows.length}</span></h3>
+      {rows.length ? <ul className="mt-2 divide-y divide-black/5">
+        {rows.map((row) => <li key={(row.id ?? row.candidate_id) + (row.scheduled_at ?? "")} className="py-2 text-sm">
+          <a className="font-medium text-blue-700 hover:underline" href={"/crm/candidates/" + row.candidate_id}>
+            {row.candidate_name}</a> <span className="text-xs text-slate-600">{row.candidate_code}</span>
+          <div className="text-slate-700">{render(row)}</div>
+        </li>)}
+      </ul> : <p className="mt-2 text-sm text-slate-600">{empty}</p>}
+    </section>
+  );
+  return <Card className="mb-5 p-5" aria-labelledby="recruiter-today-title">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <h2 id="recruiter-today-title" className="flex items-center gap-2 text-lg font-bold">
+        <CalendarDays aria-hidden="true" className="size-4 text-blue-700" /> Today
+      </h2>
+      <Button type="button" size="sm" variant="outline" disabled={state.pending} onClick={state.reload}>Refresh</Button>
+    </div>
+    {state.error ? <p className="text-sm text-red-700" role="alert">{errorText(state.error)}</p> : !data ? message("Loading today…") : (
+      <div className="grid gap-3 lg:grid-cols-3">
+        {section("Callbacks today", data.callbacks, "No callbacks booked for today.", (row) => {
+          const due = row.scheduled_at && new Date(row.scheduled_at).getTime() <= now;
+          return <>{row.scheduled_at && todayTime.format(new Date(row.scheduled_at))} IST
+            {due && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">Due now</span>}</>;
+        }, "bg-blue-50")}
+        {section("Interviews today", data.interviews, "No interviews today.", (row) => <>
+          {row.interview_at && todayTime.format(new Date(row.interview_at))} IST · {row.company} · {row.role_title}</>, "bg-emerald-50")}
+        {section("Awaiting interview outcome", data.outcomes_due, "All interview outcomes are recorded.", (row) => <>
+          {row.interview_at && interviewTime.format(new Date(row.interview_at))} · {row.company}
+          <span className="ml-1 text-xs text-amber-900">Open to record the outcome</span></>,
+          data.outcomes_due.length ? "bg-amber-50 ring-1 ring-amber-200" : "bg-slate-50")}
+      </div>
+    )}
+  </Card>;
+}
+
 function TodayCalling({ request }: { request: Request }) {
   const state = useLoad<DailyCalling>(request, "phase2_today_calling", "", 5000);
   const today = state.data;
@@ -825,6 +875,7 @@ function Overview({ request, role }: { request: Request; role: Session["role"] }
       {role === "leader" && <TeamRecruiters request={request} />}
       {stagingHandoffs && role === "management" && <FounderTeam request={request} />}
       {callingPilot && role === "management" && <StagingTestNumberApproval request={request} />}
+      {callingPilot && role === "recruiter" && <RecruiterToday request={request} />}
       {callingPilot && role === "recruiter" && <TodayCalling request={request} />}
       {state.pending
         ? message("Loading dashboard…")
@@ -2133,6 +2184,15 @@ type InterviewRow = {
   interview_at: string;
   joined_on: string | null;
   recruiter: string;
+  outcome?: InterviewOutcome | null;
+  outcome_note?: string | null;
+  outcome_by?: string | null;
+};
+type InterviewOutcome = "Selected" | "Rejected" | "No-show";
+const interviewOutcomes: InterviewOutcome[] = ["Selected", "Rejected", "No-show"];
+const outcomeBadge: Record<string, string> = {
+  Selected: "bg-emerald-100 text-emerald-900", Rejected: "bg-red-100 text-red-900", "No-show": "bg-amber-100 text-amber-900",
+  "Awaiting outcome": "bg-amber-50 text-amber-900 ring-1 ring-amber-200",
 };
 type PipelineRow = {
   id: string;
@@ -2308,7 +2368,7 @@ function AllInterviews({ request }: { request: Request }) {
     JSON.stringify({ scope, ...filters, ...pages.at(-1) }));
   const rows = state.data ?? [];
   const badge: Record<string, string> = {
-    Upcoming: "bg-emerald-100 text-emerald-900", Joined: "bg-blue-100 text-blue-900", "Interview done": "bg-slate-100 text-slate-700",
+    ...outcomeBadge, Upcoming: "bg-sky-100 text-sky-900", Joined: "bg-blue-100 text-blue-900", "Interview done": "bg-slate-100 text-slate-700",
   };
   return <>
     <Title title="Interviews" />
@@ -2465,6 +2525,51 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
   </Dialog>;
 }
 
+// Records Selected, Rejected or No-show once the interview time has passed (phase2_interview_outcome).
+// The server checks the caller may update this candidate and audits each save.
+function InterviewOutcomeForm({ request, row, onSaved }: { request: Request; row: InterviewRow; onSaved: () => void }) {
+  const [open, setOpen] = useState(!row.outcome);
+  const [choice, setChoice] = useState<InterviewOutcome | "">(row.outcome ?? "");
+  const [note, setNote] = useState(row.outcome_note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!open) return <Button className="w-fit" type="button" size="sm" variant="ghost" onClick={() => setOpen(true)}>Change outcome</Button>;
+  return <form className="grid gap-2 rounded-lg border bg-slate-50 p-3" onSubmit={async (event) => {
+    event.preventDefault();
+    if (!choice || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request("phase2_interview_outcome", { interview_id: row.id, outcome: choice, note: note.trim() || undefined });
+      setOpen(false);
+      onSaved();
+    } catch (reason) { setError(errorText(reason)); }
+    finally { setBusy(false); }
+  }}>
+    <p className="text-sm font-medium">How did the interview go?</p>
+    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Interview outcome">
+      {interviewOutcomes.map((value) => (
+        <Button key={value} type="button" size="sm" role="radio" aria-checked={choice === value}
+          variant={choice === value ? "default" : "outline"}
+          className={choice === value ? (value === "Selected" ? "bg-emerald-600 text-white hover:bg-emerald-700"
+            : value === "Rejected" ? "bg-red-600 text-white hover:bg-red-700" : "bg-amber-500 text-white hover:bg-amber-600") : undefined}
+          onClick={() => setChoice(value)}>{value}</Button>
+      ))}
+    </div>
+    <label className="grid gap-1 text-sm">Note (optional)
+      <Input value={note} maxLength={300} onChange={(event) => setNote(event.target.value)}
+        placeholder={choice === "No-show" ? "e.g. Not reachable, asked to reschedule" : "Anything to remember"} />
+    </label>
+    {choice === "Selected" && <p className="text-xs text-slate-600">Management or a Team Leader confirms the joining date once the candidate joins.</p>}
+    {choice === "No-show" && <p className="text-xs text-slate-600">Use Reschedule to book a new time; that clears this outcome.</p>}
+    <div className="flex gap-2">
+      <Button type="submit" size="sm" disabled={!choice || busy}>{busy ? "Saving…" : "Save outcome"}</Button>
+      {row.outcome && <Button type="button" size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>}
+    </div>
+    {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
+  </form>;
+}
+
 function CandidateInterviews({ request, id, canConfirm }: { request: Request; id: string; canConfirm: boolean }) {
   const state = useLoad<InterviewRow[]>(request, "phase2_candidate_interviews", JSON.stringify({ id }));
   const [editing, setEditing] = useState<InterviewRow>();
@@ -2514,11 +2619,20 @@ function CandidateInterviews({ request, id, canConfirm }: { request: Request; id
           <p>{interviewTime.format(new Date(row.interview_at))} IST</p>
           {row.joined_on ? <p>Joined {row.joined_on} · Credited to {row.recruiter}</p> : (
             <div className="mt-2 grid gap-2">
+              {new Date(row.interview_at).getTime() <= Date.now() && (row.outcome ? (
+                <p className="flex flex-wrap items-center gap-2">
+                  <span className={"rounded-full px-2 py-1 text-xs font-medium " + outcomeBadge[row.outcome]}>{row.outcome}</span>
+                  {row.outcome_by && <span className="text-slate-600">Recorded by {row.outcome_by}</span>}
+                  {row.outcome_note && <span className="w-full text-slate-700">{row.outcome_note}</span>}
+                </p>
+              ) : <span className="w-fit rounded-full px-2 py-1 text-xs font-medium bg-amber-50 text-amber-900 ring-1 ring-amber-200">Awaiting outcome</span>)}
+              {new Date(row.interview_at).getTime() <= Date.now() &&
+                <InterviewOutcomeForm request={request} row={row} onSaved={() => { setFeedback("Interview outcome saved."); state.reload(); }} />}
               <Button className="w-fit" type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
                 setEditing(row);
                 setScheduleOpen(true);
               }}>Reschedule</Button>
-              {canConfirm && new Date(row.interview_at).getTime() <= Date.now() && (
+              {canConfirm && new Date(row.interview_at).getTime() <= Date.now() && row.outcome !== "Rejected" && row.outcome !== "No-show" && (
                 <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void save(event, "phase2_interview_joined", row.id)}>
                   <label className="grid gap-1">Joining date
                     <Input type="date" name="joined_on" min={callbackIndiaDateTime(new Date(row.interview_at)).day}
