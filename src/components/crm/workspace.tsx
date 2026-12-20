@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  BriefcaseBusiness,
   ChevronRight,
   ChevronDown,
   LayoutDashboard,
@@ -448,9 +447,8 @@ function CrmEmployeeWorkspace({
     <div className="min-h-screen bg-slate-50 text-slate-900 lg:grid lg:grid-cols-[244px_1fr]">
       <aside className="bg-[#112044] px-4 py-6 text-white lg:min-h-screen">
         <a href="/crm" className="flex items-center gap-3 px-2 pb-5">
-          <span className="rounded-lg bg-blue-600 p-2">
-            <BriefcaseBusiness size={20} />
-          </span>
+          <img src="/crm-logo.png" alt="BechNaSeekho" width={36} height={36}
+            className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain p-0.5" />
           <span className="font-bold leading-tight">
             CareerSync CRM
             <span className="block text-xs font-normal text-blue-200">BechNaSeekho</span>
