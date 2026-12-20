@@ -105,6 +105,21 @@ class PhoneActivity : Activity() {
             text = call.details.handle?.schemeSpecificPart ?: "Unknown number"
             textSize = 24f
         })
+        CareerSyncInCallService.callerInfo[call]?.let { candidate ->
+            val callback = candidate.callbackAt?.let { at ->
+                runCatching {
+                    java.time.format.DateTimeFormatter.ofPattern("d MMM, h:mm a", java.util.Locale.ENGLISH)
+                        .withZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.Instant.parse(at))
+                }.getOrNull()?.let { "\nCallback booked: $it IST" }
+            }.orEmpty()
+            root.addView(TextView(this).apply {
+                text = "CareerSync candidate\n${candidate.name} · ${candidate.code}\nStatus: ${candidate.status}$callback"
+                textSize = 18f
+                setTextColor(0xff0b5d33.toInt())
+                setBackgroundColor(0xffe3f5ea.toInt())
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        }
         root.addView(TextView(this).apply {
             text = when (call.state) {
                 Call.STATE_RINGING -> "Incoming call"

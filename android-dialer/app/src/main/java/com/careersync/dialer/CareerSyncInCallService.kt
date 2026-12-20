@@ -34,9 +34,13 @@ internal class CareerSyncInCallService : InCallService() {
             if (trackers.isNotEmpty()) main.postDelayed(this, 10000)
         }
     }
+    private class IncomingCall(val number: String, val rangAt: Instant,
+                               val ref: String = UUID.randomUUID().toString(), var activeAt: Long? = null)
+    private val incoming = mutableMapOf<Call, IncomingCall>()
     private val listener = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             track(call, state)
+            incoming[call]?.let { if (state == Call.STATE_ACTIVE && it.activeAt == null) it.activeAt = SystemClock.elapsedRealtime() }
             refreshPhone()
         }
 
@@ -51,7 +55,25 @@ internal class CareerSyncInCallService : InCallService() {
         callsForUi.add(call)
         call.registerCallback(listener, main)
         track(call, call.state)
+        identifyIncoming(call)
         refreshPhone()
+    }
+
+    private fun identifyIncoming(call: Call) {
+        val isIncoming = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            call.details.callDirection == Call.Details.DIRECTION_INCOMING
+        else @Suppress("DEPRECATION") (call.state == Call.STATE_RINGING)
+        val handle = call.details.handle
+        if (!isIncoming || handle?.scheme != "tel") return
+        val number = handle.schemeSpecificPart.orEmpty()
+        if (number.count(Char::isDigit) < 10) return
+        incoming[call] = IncomingCall(number, Instant.now())
+        CallerId.lookup(this, number) { info ->
+            if (info != null && callsForUi.contains(call)) {
+                callerInfo[call] = info
+                refreshPhone()
+            }
+        }
     }
 
     private fun track(call: Call, state: Int) {
@@ -92,6 +114,12 @@ internal class CareerSyncInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         trackers.remove(call)?.transition(Call.STATE_DISCONNECTED)
+        val ringing = incoming.remove(call)
+        // Log only calls from an identified candidate; other numbers never leave the phone a second time.
+        if (ringing != null && callerInfo.remove(call) != null) {
+            val talk = ringing.activeAt?.let { (SystemClock.elapsedRealtime() - it) / 1000 } ?: 0L
+            CallerId.log(this, ringing.number, ringing.ref, ringing.rangAt, ringing.activeAt != null, talk)
+        }
         call.unregisterCallback(listener)
         callsForUi.remove(call)
         refreshPhone()
@@ -101,6 +129,8 @@ internal class CareerSyncInCallService : InCallService() {
     override fun onDestroy() {
         main.removeCallbacks(pulse)
         callsForUi.clear()
+        callerInfo.clear()
+        incoming.clear()
         current = null
         getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION)
         onUiChange?.invoke()
@@ -126,10 +156,16 @@ internal class CareerSyncInCallService : InCallService() {
         val open = PendingIntent.getActivity(this, 1, Intent(this, PhoneActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val candidate = callerInfo[call]
         val notification = Notification.Builder(this, channel)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(if (incoming == null) "Phone call" else "Incoming phone call")
-            .setContentText("Open call controls")
+            .setContentTitle(when {
+                candidate != null && incoming != null -> "Incoming call · ${candidate.name} (${candidate.code})"
+                candidate != null -> "Call · ${candidate.name} (${candidate.code})"
+                incoming == null -> "Phone call"
+                else -> "Incoming phone call"
+            })
+            .setContentText(if (candidate != null) "Your CareerSync candidate · ${candidate.status}" else "Open call controls")
             .setContentIntent(open).setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true)
         if (incoming != null) notification.setFullScreenIntent(open, true)
@@ -217,6 +253,7 @@ internal class CareerSyncInCallService : InCallService() {
         var current: CareerSyncInCallService? = null
             private set
         val callsForUi = mutableListOf<Call>()
+        val callerInfo = mutableMapOf<Call, CallerId.Info>()
         var onUiChange: (() -> Unit)? = null
 
         fun prepare(id: String, uri: String, dialedAt: Instant, device: String, token: String): Bundle {
