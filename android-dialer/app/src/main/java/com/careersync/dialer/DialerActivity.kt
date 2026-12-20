@@ -90,6 +90,7 @@ class DialerActivity : Activity() {
     private lateinit var powerNext: Button
     private lateinit var powerStatus: TextView
     private lateinit var myDay: TextView
+    private lateinit var records: Button
     @Volatile private var myDayAt = 0L
     private data class FirebaseSession(val idToken: String, val refreshToken: String?, val lifetimeSeconds: Long)
     private var deviceKey = ""
@@ -460,6 +461,10 @@ class DialerActivity : Activity() {
             background = rounded(0xffeef4ff.toInt(), dp(14))
             visibility = View.GONE
         }
+        records = Button(this).apply {
+            text = "My records"
+            setOnClickListener { chooseRecordsPeriod() }
+        }
         deviceHealth = TextView(this).apply {
             gravity = Gravity.CENTER
             setTextColor(0xff355277.toInt())
@@ -476,7 +481,7 @@ class DialerActivity : Activity() {
         for ((button, color) in listOf(
             signInButton to 0xff2455cf.toInt(), pair to 0xff2455cf.toInt(),
             open to 0xff1559ce.toInt(), reject to 0xffa02838.toInt(),
-            powerButton to 0xff0b7a3e.toInt(), powerNext to 0xff0b7a3e.toInt(),
+            powerButton to 0xff0b7a3e.toInt(), powerNext to 0xff0b7a3e.toInt(), records to 0xff2455cf.toInt(),
             messageAction to 0xff08735a.toInt(), followUpAction to 0xff6945b5.toInt()
         )) {
             button.backgroundTintList = ColorStateList.valueOf(color)
@@ -503,6 +508,7 @@ class DialerActivity : Activity() {
         }
         pairing.addView(deviceHealth)
         pairing.addView(myDay)
+        pairing.addView(records)
         pairing.addView(powerButton)
         pairing.addView(powerNext)
         pairing.addView(powerStatus)
@@ -962,6 +968,66 @@ class DialerActivity : Activity() {
             status.text = (error as? DialerError)?.message ?: "Could not prepare the WhatsApp follow-up."
             then()
         })
+    }
+
+    // My records: dials, connected calls and talk time for a chosen period, with one line per day
+    // (phase2_calling_report; the server only ever returns this recruiter's own records).
+    private fun chooseRecordsPeriod() {
+        val today = LocalDate.now(india)
+        val periods = listOf(
+            "Today" to (today to today),
+            "Yesterday" to (today.minusDays(1) to today.minusDays(1)),
+            "Last 7 days" to (today.minusDays(6) to today),
+            "This month" to (today.withDayOfMonth(1) to today),
+            "Last month" to (today.minusMonths(1).withDayOfMonth(1) to today.withDayOfMonth(1).minusDays(1)),
+        )
+        AlertDialog.Builder(this)
+            .setTitle("My records")
+            .setItems(periods.map { it.first }.toTypedArray()) { _, choice ->
+                val (label, range) = periods[choice]
+                execute({
+                    authed(JSONObject().put("operation", "phase2_calling_report").put("input",
+                        JSONObject().put("from", range.first.toString()).put("to", range.second.toString())))
+                }, { report -> showRecords(label, report) })
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showRecords(label: String, report: JSONObject) {
+        val totals = report.optJSONObject("totals") ?: JSONObject()
+        val dayFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+        val lines = mutableListOf(
+            "Total dials: ${totals.optLong("total_dials")}  (${totals.optLong("unique_dials")} candidates)",
+            "Connected: ${totals.optLong("connected_calls")}  (${percent(totals.optLong("connected_calls"), totals.optLong("total_dials"))})",
+            "Talk time: ${talkTime(totals.optLong("talk_seconds"))}",
+            "No answer: ${totals.optLong("unanswered")} · Busy: ${totals.optLong("busy")}",
+            "Interviews arranged: ${totals.optLong("interviews")}",
+        )
+        val days = report.optJSONArray("days")
+        if (days != null && days.length() > 1) {
+            lines += ""
+            lines += "Day by day (dials · connected · talk time)"
+            for (index in 0 until days.length()) {
+                val day = days.getJSONObject(index)
+                val date = runCatching { LocalDate.parse(day.getString("day")).format(dayFormat) }.getOrDefault(day.optString("day"))
+                lines += "$date   ${day.optLong("total_dials")} · ${day.optLong("connected_calls")} · ${talkTime(day.optLong("talk_seconds"))}"
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("My records · $label")
+            .setMessage(lines.joinToString("\n"))
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Other period") { _, _ -> chooseRecordsPeriod() }
+            .show()
+    }
+
+    private fun percent(part: Long, whole: Long) = if (whole <= 0) "0%" else "${part * 100 / whole}%"
+
+    private fun talkTime(seconds: Long): String = when {
+        seconds >= 3600 -> "${seconds / 3600} h ${"%02d".format(Locale.ROOT, seconds % 3600 / 60)} min"
+        seconds >= 60 -> "${seconds / 60} min ${"%02d".format(Locale.ROOT, seconds % 60)} s"
+        else -> "$seconds s"
     }
 
     private fun renderMyDay(day: JSONObject) {

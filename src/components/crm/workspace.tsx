@@ -16,12 +16,14 @@ import {
   CalendarDays,
   BadgeCheck,
   Activity,
+  BarChart3,
 } from "lucide-react";
 import { CandidateDeviceLog, CandidateOutcomeHistory, CallingCandidateDetails, CallingDashboard, ManualCall, StagingTestNumberApproval } from "@/components/crm/calling";
 import { HiringGroups } from "@/components/crm/hiring-groups";
 import { CandidateName, RejectCandidateLead, RejectedLeads } from "@/components/crm/rejected-leads";
 import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
+import { DialerReport } from "@/components/crm/dialer-report";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -353,7 +355,7 @@ function CrmEmployeeWorkspace({
     new URLSearchParams(window.location.search).get("joined") === "1";
   if (person.designation === "manager") return <ProcessManager request={request} person={person} path={path} />;
   const founderView = stagingHandoffs && person.role === "management";
-  const nav = [
+  const nav: ReadonlyArray<readonly [string, string, typeof Activity]> = [
     ["/crm/dashboard", "Dashboard", LayoutDashboard],
     ...(callingPilot && person.role !== "marketing" && person.role !== "management" ? ([["/crm/calling", "Calling & Follow-ups", Phone]] as const) : []),
     ...(person.role === "leader"
@@ -377,6 +379,7 @@ function CrmEmployeeWorkspace({
       ? ([["/crm/settings", "Settings & Audit", ShieldCheck]] as const)
       : []),
     ...(callingPilot && lead(person) ? ([["/crm/real-time", "Real Time Panel", Activity]] as const) : []),
+    ...(callingPilot && lead(person) ? ([["/crm/dialer-report", "Dialer report", BarChart3]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/hiring-groups", "Hiring Groups", Users]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/rejected-leads", "Rejected leads", History]] as const) : []),
   ] as const;
@@ -385,6 +388,8 @@ function CrmEmployeeWorkspace({
     content = <Overview request={request} role={person.role} />;
   else if (callingPilot && lead(person) && path === "/crm/real-time")
     content = <RealTimePanel request={request} />;
+  else if (callingPilot && lead(person) && path === "/crm/dialer-report")
+    content = <DialerReport request={request} canApproveApp={hostedStaging && person.role === "management"} />;
   else if (hostedStaging && lead(person) && path === "/crm/hiring-groups")
     content = <HiringGroups request={request} management={person.role === "management"} />;
   else if (hostedStaging && lead(person) && path === "/crm/rejected-leads")

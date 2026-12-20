@@ -14,6 +14,7 @@ android-dialer/.gradle/
 android-dialer/.idea/
 android-dialer/build/
 android-dialer/app/build/
+android-dialer/manager/build/
 android-dialer/app/google-services.json
 *.apk
 *.jks

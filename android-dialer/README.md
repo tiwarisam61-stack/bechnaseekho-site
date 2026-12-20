@@ -39,6 +39,18 @@ When the recruiter saves **No answer** or **Busy**, the outcome form offers **Sa
 
 A card on the paired screen shows today's calls made, connected calls, talk time and callbacks (done, and still due today) against daily targets. It refreshes at most once a minute and right after an outcome syncs. The numbers come from `phase2_my_day`. That combines the existing `phase2_today_calling` counts with SIM talk time from call telemetry and today's callbacks. Targets default to 80 calls, 25 connected and 60 minutes of talk time. Management can change the default or set one recruiter's targets with `phase2_calling_targets_set` (`{recruiter?, dials, connected, talk_minutes}` or `{recruiter, clear: "true"}`). `phase2_calling_targets` lists them.
 
+## My records (0.25+)
+
+**My records** shows the recruiter's own totals for Today, Yesterday, Last 7 days, This month or Last month. The totals are dials (and unique candidates), connected calls (and connected %), talk time, no answer, busy, and interviews arranged, plus a day-by-day list. The data comes from `phase2_calling_report`. It counts the same way as the Real Time Panel, and the server only ever returns the signed-in recruiter's own records.
+
+## CareerSync Manager (separate app, `manager/`)
+
+`com.careersync.manager.staging` is a separate, read-only app for Management, built from the same Gradle project (`gradle assembleDebug` builds both). It asks only for internet access. It has no calling, pairing or phone permissions, and doesn't use the Firebase SDK. It reuses the Dialer's staging `google-services.json` only for the staging project's web API key, and the build refuses any other Firebase project.
+
+- **Sign in:** tap **Get sign-in code**. Then, on the desktop CRM signed in as Management, open **Dialer report → Approve CareerSync Manager app sign-in** and enter the code. This uses the same desktop sign-in transfer as the Dialer (`supabase/hosted-staging/manager-app-sign-in.sql` lets Management approve and claim). The app accepts only a `management` account, and keeps its refresh token in an Android Keystore-encrypted vault until **Sign out**.
+- **Shows:** team totals (dials, connected, talk time, no answer, busy, interviews) for Today, Yesterday, Last 7 days, This month or Last month. Below that is a recruiter-wise list; tapping a recruiter shows their day-by-day records. Today's view refreshes every minute.
+- The same report is on the web at **CRM → Dialer report** for Management and Team Leaders. It adds a custom date range (up to 93 days) and a CSV download. Team Leaders see their own team only, and the server decides the scope every time.
+
 ## Recording
 
 Keep recording out of this pilot. Android restricts direct capture of SIM call audio to privileged preinstalled apps with the required permission. A manufacturer-provided recording function may vary by device, region and software version. Treat that as a separate feasibility check on the exact handset. Obtain privacy and jurisdiction-specific legal review, define notice, affirmative consent, access controls and retention, and verify the user can decline before considering verification with consenting participants. See [Android audio input sharing](https://developer.android.com/media/platform/sharing-audio-input).

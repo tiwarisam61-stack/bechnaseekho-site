@@ -18,7 +18,7 @@ export async function dialerDesktopSignIn(input: Record<string, unknown>, actor?
     const { error } = await supabaseAdmin.rpc("careersync_approve_dialer_sign_in", {
       actor_uid: actor.uid, transfer_code: code, encrypted_session: sealed,
     });
-    if (error?.code === "42501") return reply(403, { error: "Only approved Recruiters can approve a Dialer." });
+    if (error?.code === "42501") return reply(403, { error: "Only approved Recruiter or Management accounts can approve a phone sign-in." });
     if (error?.code === "22023") return reply(400, { error: "Generate a new sign-in code on your phone." });
     return error ? reply(503, { error: "Dialer sign-in is unavailable." }) : reply(200, { approved: true });
   }

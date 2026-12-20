@@ -1,7 +1,7 @@
 plugins {
-    id("com.android.application") version "8.7.3"
-    id("org.jetbrains.kotlin.android") version "2.0.21"
-    id("com.google.gms.google-services") version "4.4.4"
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("com.google.gms.google-services")
 }
 
 val hostedCrmOrigin = providers.gradleProperty("careerSyncStagingOrigin").orNull
@@ -21,8 +21,8 @@ android {
         applicationId = "com.careersync.dialer.staging"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = if (hostedCrmOrigin == liveCrmOrigin) "0.24" else "0.24-staging"
+        versionCode = 25
+        versionName = if (hostedCrmOrigin == liveCrmOrigin) "0.25" else "0.25-staging"
         val origin = hostedCrmOrigin ?: "http://127.0.0.1:5194"
         buildConfigField("String", "CRM_ENDPOINT", "\"$origin/api/careersync-crm\"")
         buildConfigField("boolean", "DESKTOP_SIGN_IN", (hostedCrmOrigin != null).toString())
