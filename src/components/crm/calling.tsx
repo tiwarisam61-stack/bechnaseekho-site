@@ -151,9 +151,13 @@ function StagingDialer({ request, id, claim, disabled }: { request: Request; id:
     const refresh = () => void request<typeof status>("phase3_android_status", { claim_id: claim })
       .then((data) => { if (active) setStatus(data); }, () => { if (active) setStatus(undefined); });
     refresh();
-    const timer = window.setInterval(refresh, 2500);
+    // Poll only while the CRM tab is on screen, and catch up as soon as it is shown again.
+    const visible = () => document.visibilityState === "visible";
+    const timer = window.setInterval(() => { if (visible()) refresh(); }, 2500);
     const tick = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => { active = false; window.clearInterval(timer); window.clearInterval(tick); };
+    const onShow = () => { if (visible()) refresh(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { active = false; window.clearInterval(timer); window.clearInterval(tick); document.removeEventListener("visibilitychange", onShow); };
   }, [request, claim]);
 
   async function send() {
@@ -589,8 +593,11 @@ function DialerDevicePanel({ request }: { request: Request }) {
     }
     void refresh();
     const interval = import.meta.env.VITE_CRM_HOSTED_STAGING === "true" ? 15_000 : 3000;
-    const timer = window.setInterval(() => void refresh(), interval);
-    return () => { active = false; window.clearInterval(timer); };
+    const visible = () => document.visibilityState === "visible";
+    const timer = window.setInterval(() => { if (visible()) void refresh(); }, interval);
+    const onShow = () => { if (visible()) void refresh(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onShow); };
   }, [request, pairing]);
 
   useEffect(() => {
