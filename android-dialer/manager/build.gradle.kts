@@ -31,8 +31,8 @@ android {
         applicationId = "com.careersync.manager.staging"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = if (hostedCrmOrigin == liveCrmOrigin) "1.0" else "1.0-staging"
+        versionCode = 2
+        versionName = if (hostedCrmOrigin == liveCrmOrigin) "1.1" else "1.1-staging"
         val origin = hostedCrmOrigin ?: "http://127.0.0.1:5194"
         buildConfigField("String", "CRM_ENDPOINT", "\"$origin/api/careersync-crm\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")

@@ -65,6 +65,17 @@ class ManagerActivity : Activity() {
     private lateinit var totals: TextView
     private lateinit var recruiters: LinearLayout
     private lateinit var updated: TextView
+    private lateinit var liveTab: Button
+    private lateinit var recordsTab: Button
+    private lateinit var liveView: LinearLayout
+    private lateinit var recordsView: LinearLayout
+    private lateinit var liveSummary: TextView
+    private lateinit var liveList: LinearLayout
+    private lateinit var liveUpdated: TextView
+    private var showingLive = true
+    private var lastLive: JSONObject? = null
+    private var lastLiveAt = 0L
+    private var liveLoading = false
 
     private val claimPoll = object : Runnable {
         override fun run() {
@@ -92,8 +103,22 @@ class ManagerActivity : Activity() {
 
     private val refresh = object : Runnable {
         override fun run() {
-            if (foreground && idToken.isNotEmpty() && period.to == LocalDate.now(india)) load(quiet = true)
+            if (foreground && !showingLive && idToken.isNotEmpty() && period.to == LocalDate.now(india)) load(quiet = true)
             handler.postDelayed(this, 60_000)
+        }
+    }
+
+    private val livePoll = object : Runnable {
+        override fun run() {
+            if (foreground && showingLive && idToken.isNotEmpty()) loadLive()
+            handler.postDelayed(this, 5000)
+        }
+    }
+
+    private val liveClock = object : Runnable {
+        override fun run() {
+            if (foreground && showingLive) lastLive?.let(::renderLive)
+            handler.postDelayed(this, 1000)
         }
     }
 
@@ -157,20 +182,52 @@ class ManagerActivity : Activity() {
             textSize = 13f
             setPadding(0, dp(10), 0, 0)
         }
+        liveTab = Button(this).apply { text = "Live"; isAllCaps = false; setOnClickListener { selectTab(live = true) } }
+        recordsTab = Button(this).apply { text = "Records"; isAllCaps = false; setOnClickListener { selectTab(live = false) } }
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(4))
+            addView(liveTab, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, dp(6), 0) })
+            addView(recordsTab, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(6), 0, 0, 0) })
+        }
+        liveSummary = TextView(this).apply {
+            textSize = 15f
+            setTextColor(0xff10264b.toInt())
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(0xffe8f0ff.toInt())
+            setLineSpacing(0f, 1.2f)
+            text = "Loading live team status…"
+        }
+        liveList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, 0) }
+        liveUpdated = TextView(this).apply {
+            setTextColor(0xff5b6b82.toInt())
+            textSize = 13f
+            setPadding(0, dp(6), 0, 0)
+        }
+        liveView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(liveSummary)
+            addView(liveList)
+            addView(liveUpdated)
+        }
+        recordsView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         reportView.addView(accountRow)
-        reportView.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(periodRow) })
-        reportView.addView(heading)
-        reportView.addView(totals)
-        reportView.addView(TextView(this).apply {
+        reportView.addView(tabs)
+        reportView.addView(liveView)
+        reportView.addView(recordsView)
+        recordsView.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(periodRow) })
+        recordsView.addView(heading)
+        recordsView.addView(totals)
+        recordsView.addView(TextView(this).apply {
             text = "Recruiter-wise"
             textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(0xff10264b.toInt())
             setPadding(0, dp(16), 0, dp(6))
         })
-        reportView.addView(recruiters)
-        reportView.addView(updated)
-        reportView.addView(button("Refresh") { load() })
+        recordsView.addView(recruiters)
+        recordsView.addView(updated)
+        recordsView.addView(button("Refresh") { load() })
 
         root.addView(signInView)
         root.addView(reportView)
@@ -196,6 +253,10 @@ class ManagerActivity : Activity() {
         foreground = true
         handler.removeCallbacks(refresh)
         handler.postDelayed(refresh, 60_000)
+        handler.removeCallbacks(livePoll)
+        handler.post(livePoll)
+        handler.removeCallbacks(liveClock)
+        handler.postDelayed(liveClock, 1000)
     }
 
     override fun onPause() {
@@ -338,7 +399,138 @@ class ManagerActivity : Activity() {
         account.text = "Signed in as $label"
         period = periods().first { it.label == period.label }
         renderPeriods()
-        load()
+        selectTab(live = showingLive)
+    }
+
+    private fun selectTab(live: Boolean) {
+        showingLive = live
+        liveView.visibility = if (live) View.VISIBLE else View.GONE
+        recordsView.visibility = if (live) View.GONE else View.VISIBLE
+        for ((tab, selected) in listOf(liveTab to live, recordsTab to !live)) {
+            tab.background = rounded(if (selected) 0xff2455cf.toInt() else 0xffffffff.toInt())
+            tab.setTextColor(if (selected) 0xffffffff.toInt() else 0xff10264b.toInt())
+        }
+        if (live) loadLive() else load()
+    }
+
+    // --- Live team status: the CRM's Real Time Panel (phase2_live_panel), refreshed every 5 seconds ---
+
+    private fun loadLive() {
+        if (liveLoading) return
+        liveLoading = true
+        worker.execute {
+            val result = runCatching {
+                authed(JSONObject().put("operation", "phase2_live_panel").put("input", JSONObject()))
+            }
+            handler.post {
+                liveLoading = false
+                if (isDestroyed) return@post
+                result.fold({ panel ->
+                    lastLive = panel
+                    lastLiveAt = System.currentTimeMillis()
+                    renderLive(panel)
+                }, { error ->
+                    if ((error as? ManagerError)?.httpStatus == 401) {
+                        forget()
+                        reportView.visibility = View.GONE
+                        signInView.visibility = View.VISIBLE
+                        signInButton.isEnabled = true
+                        status.text = "Your sign-in has ended. Get a new sign-in code."
+                    } else if (lastLive == null) liveSummary.text = error.message ?: "Could not load live status. It retries every 5 seconds."
+                    else liveUpdated.text = "Couldn't refresh: " + (error.message ?: "connection problem") + " · retrying"
+                })
+            }
+        }
+    }
+
+    private val statusLabels = mapOf(
+        "on_call" to "On call", "held" to "On hold", "dialing" to "Dialing", "dial_started" to "Dial started",
+        "waiting" to "Waiting for phone", "idle" to "Idle", "offline" to "Phone offline",
+        "available" to "Available", "team" to "Team break", "lunch" to "Lunch break", "tea" to "Tea break",
+        "bio" to "Bio break", "meeting" to "Meeting", "day_end" to "Day end",
+    )
+    private val breakStatuses = setOf("team", "lunch", "tea", "bio", "meeting", "day_end")
+    private fun statusOrder(status: String) = when (status) {
+        "on_call", "held" -> 0
+        "dialing", "dial_started" -> 1
+        "waiting" -> 2
+        "idle", "available" -> 3
+        in breakStatuses -> 4
+        else -> 5
+    }
+    private fun statusColors(status: String): Pair<Int, Int> = when {
+        status == "on_call" || status == "held" -> 0xff0b7a3e.toInt() to 0xffe3f6ea.toInt()
+        status == "dialing" || status == "dial_started" || status == "waiting" -> 0xff1d4ed8.toInt() to 0xffe6eeff.toInt()
+        status == "idle" || status == "available" -> 0xff0f766e.toInt() to 0xffe6f6f4.toInt()
+        status in breakStatuses -> 0xffa16207.toInt() to 0xfffdf3dc.toInt()
+        else -> 0xff6b7280.toInt() to 0xfff1f2f4.toInt()
+    }
+
+    private fun clock(seconds: Long): String {
+        val safe = seconds.coerceAtLeast(0)
+        return if (safe >= 3600) "%d:%02d:%02d".format(Locale.ROOT, safe / 3600, safe % 3600 / 60, safe % 60)
+        else "%d:%02d".format(Locale.ROOT, safe / 60, safe % 60)
+    }
+
+    private fun secondsSince(iso: String?): Long = if (iso.isNullOrBlank() || iso == "null") 0 else
+        runCatching { (System.currentTimeMillis() - Instant.parse(iso).toEpochMilli()) / 1000 }
+            .getOrElse { runCatching { (System.currentTimeMillis() - java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()) / 1000 }.getOrDefault(0) }
+
+    private fun renderLive(panel: JSONObject) {
+        val rows = panel.optJSONArray("rows")
+        val list = (0 until (rows?.length() ?: 0)).map { rows!!.getJSONObject(it) }
+            .sortedWith(compareBy({ statusOrder(it.optString("status")) }, { it.optString("label") }))
+        fun count(vararg statuses: String) = list.count { it.optString("status") in statuses }
+        val onBreak = list.count { it.optString("status") in breakStatuses }
+        liveSummary.text = listOf(
+            "On call ${count("on_call", "held")}   ·   Dialing ${count("dialing", "dial_started", "waiting")}",
+            "Idle ${count("idle", "available")}   ·   On break $onBreak   ·   Offline ${count("offline")}",
+            "Today: ${list.sumOf { it.optLong("total_dials") }} dials · ${list.sumOf { it.optLong("connected_calls") }} connected · " +
+                talkTime(list.sumOf { it.optLong("talk_seconds") }) + " talk time",
+        ).joinToString("\n")
+        liveList.removeAllViews()
+        if (list.isEmpty()) liveList.addView(TextView(this).apply { text = "No active recruiters in your scope." })
+        for (row in list) {
+            val state = row.optString("status")
+            var label = statusLabels[state] ?: state.replace('_', ' ')
+            if (state == "on_call") label += " · " + clock(row.optLong("active_seconds") + secondsSince(row.optString("active_since")))
+            else if ((state == "dialing" || state == "dial_started") && row.has("dialed_at"))
+                label += " · " + clock(secondsSince(row.optString("dialed_at")))
+            val (ink, fill) = statusColors(state)
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = rounded(0xffffffff.toInt())
+            }
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            top.addView(TextView(this).apply {
+                text = row.optString("label")
+                textSize = 16f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(0xff10264b.toInt())
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(ink)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = rounded(fill)
+            })
+            card.addView(top)
+            card.addView(TextView(this).apply {
+                text = row.optString("team") + "\n" +
+                    "Today: ${row.optLong("total_dials")} dials · ${row.optLong("connected_calls")} connected · " +
+                    "TT ${talkTime(row.optLong("talk_seconds"))} · ${row.optLong("interviews")} interviews"
+                textSize = 14f
+                setTextColor(0xff355277.toInt())
+                setPadding(0, dp(4), 0, 0)
+            })
+            liveList.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, 0, 0, dp(8)) })
+        }
+        val age = ((System.currentTimeMillis() - lastLiveAt) / 1000).coerceAtLeast(0)
+        liveUpdated.text = "Updated ${if (age < 5) "just now" else "${age}s ago"} · refreshes every 5 seconds · " +
+            "Phone offline means the Dialer hasn't checked in for 15 seconds"
     }
 
     private fun load(quiet: Boolean = false) {
