@@ -163,13 +163,20 @@ export const Route = createFileRoute("/api/careersync-crm")({
             if (input.template_id !== undefined && !template) return reply({ error: "Choose a valid message template." }, 400);
             phoneActionInput = { id: input.id, channel: input.channel, message_text: template?.text ?? null };
           }
+          let rpcInput = input;
+          if (operation === "phase3_android_followup_message") {
+            // The phone picks an approved template; it never sends free text.
+            const template = candidateMessageTemplates.find((item) => item.id === input.template_id);
+            if (!template) return reply({ error: "Choose a valid message template." }, 400);
+            rpcInput = { device_key: input.device_key, command_id: input.command_id, message_text: template.text };
+          }
           const dialerPush = queuesPhoneAction || operation === "phase3_android_status"
             ? await import("@/lib/crm-dialer-push.server") : undefined;
           const { data, error } = await supabaseAdmin.rpc("careersync_crm", {
             actor_uid: actor.uid,
             operation,
             input: queuesPhoneAction
-              ? { ...phoneActionInput, push_enabled: dialerPush?.stagingDialerPushConfigured() === true } : input,
+              ? { ...phoneActionInput, push_enabled: dialerPush?.stagingDialerPushConfigured() === true } : rpcInput,
           });
           if (error?.code === "42501")
             return reply({ error: "You do not have access to this operation." }, 403);

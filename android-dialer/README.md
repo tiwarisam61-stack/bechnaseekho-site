@@ -31,6 +31,14 @@ The saved sign-in ends when the recruiter taps **Sign out**, when Firebase refus
 
 While CareerSync Dialer is the default Phone app, each incoming call's number is sent to the CRM (`phase3_android_caller_id`) with the paired device key. The server names the caller only if they are a candidate actively assigned to that recruiter. The call screen and notification then show the name, CS ID, status and any booked callback. Any other number gets nothing back, and nothing more about it leaves the phone. When an identified call ends, the phone logs it (`phase3_android_incoming_log`: answered or missed, plus talk time), once per call. This adds a note to the candidate's comments and an audit entry. Caller ID uses the saved sign-in, so it works with the Dialer screen closed. It needs the recruiter to be signed in and paired.
 
+## WhatsApp follow-up after a missed call (0.24+)
+
+When the recruiter saves **No answer** or **Busy**, the outcome form offers **Save + WhatsApp**. The phone sends only the call's command ID and the template ID `missed-call` (`phase3_android_followup_message`). The API turns the ID into the approved "Missed call follow-up" text from `src/lib/crm-message-templates.ts`, so the phone can't send free text. The server queues the draft only while that call's reservation is still open and its outcome isn't saved. `crm.prepare_test_dial` re-checks assignment, Do Not Call and the staging test-number rules, as it does for desktop drafts. The phone then opens WhatsApp (or WhatsApp Business) with the draft, and the recruiter presses Send. The outcome is saved either way. The queue and the hand-off are both audited.
+
+## My day (0.24+)
+
+A card on the paired screen shows today's calls made, connected calls, talk time and callbacks (done, and still due today) against daily targets. It refreshes at most once a minute and right after an outcome syncs. The numbers come from `phase2_my_day`. That combines the existing `phase2_today_calling` counts with SIM talk time from call telemetry and today's callbacks. Targets default to 80 calls, 25 connected and 60 minutes of talk time. Management can change the default or set one recruiter's targets with `phase2_calling_targets_set` (`{recruiter?, dials, connected, talk_minutes}` or `{recruiter, clear: "true"}`). `phase2_calling_targets` lists them.
+
 ## Recording
 
 Keep recording out of this pilot. Android restricts direct capture of SIM call audio to privileged preinstalled apps with the required permission. A manufacturer-provided recording function may vary by device, region and software version. Treat that as a separate feasibility check on the exact handset. Obtain privacy and jurisdiction-specific legal review, define notice, affirmative consent, access controls and retention, and verify the user can decline before considering verification with consenting participants. See [Android audio input sharing](https://developer.android.com/media/platform/sharing-audio-input).

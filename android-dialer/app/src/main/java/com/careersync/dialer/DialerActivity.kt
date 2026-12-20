@@ -89,6 +89,8 @@ class DialerActivity : Activity() {
     private lateinit var powerButton: Button
     private lateinit var powerNext: Button
     private lateinit var powerStatus: TextView
+    private lateinit var myDay: TextView
+    @Volatile private var myDayAt = 0L
     private data class FirebaseSession(val idToken: String, val refreshToken: String?, val lifetimeSeconds: Long)
     private var deviceKey = ""
     private var commandId: String? = null
@@ -145,6 +147,9 @@ class DialerActivity : Activity() {
                     }
                 }
                 val pending = crm("poll").put("outcome_sync_feedback", outcomeState)
+                if (System.currentTimeMillis() - myDayAt > 60_000) runCatching {
+                    authed(JSONObject().put("operation", "phase2_my_day").put("input", JSONObject()))
+                }.onSuccess { pending.put("my_day", it); myDayAt = System.currentTimeMillis() }
                 Triple(pending, pushRegistered, reported)
             }, { (pending, pushRegistered, reported) ->
                 val id = pending.optString("id").ifBlank { null }
@@ -157,6 +162,7 @@ class DialerActivity : Activity() {
                 pending.optString("outcome_sync_feedback").takeIf { it.isNotBlank() }?.let {
                     if (it == "Outcome saved to CRM." && preferences.getString(outcomeKey, null) == savedOutcome) {
                         preferences.edit().remove(outcomeKey).apply()
+                        myDayAt = 0L
                         if (powerMode) startPowerCountdown()
                     }
                     requestFeedback = it
@@ -171,6 +177,7 @@ class DialerActivity : Activity() {
                 commandId = id
                 outcomeRequest = pending.optJSONObject("outcome_request")
                 renderInbox(pending)
+                pending.optJSONObject("my_day")?.let(::renderMyDay)
                 // In power dialing, ask for the outcome as soon as the call has ended.
                 outcomeRequest?.let { request ->
                     val requestId = request.optString("id")
@@ -446,6 +453,13 @@ class DialerActivity : Activity() {
             setPadding(0, dp(6), 0, dp(6))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        myDay = TextView(this).apply {
+            textSize = 14f
+            setTextColor(0xff10264b.toInt())
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(0xffeef4ff.toInt(), dp(14))
+            visibility = View.GONE
+        }
         deviceHealth = TextView(this).apply {
             gravity = Gravity.CENTER
             setTextColor(0xff355277.toInt())
@@ -488,6 +502,7 @@ class DialerActivity : Activity() {
             }
         }
         pairing.addView(deviceHealth)
+        pairing.addView(myDay)
         pairing.addView(powerButton)
         pairing.addView(powerNext)
         pairing.addView(powerStatus)
@@ -767,12 +782,17 @@ class DialerActivity : Activity() {
             messageId = null
             messageChannel = null
             renderRequestActions()
+            launchMessage(target)
+        })
+    }
+
+    private fun launchMessage(target: JSONObject) {
             val channel = target.optString("channel")
             val uri = target.optString("uri")
             if (!foreground || channel !in listOf("sms", "whatsapp") || !numberUri.matches(uri) ||
                 !Instant.parse(target.getString("expires_at")).isAfter(Instant.now())) {
                 status.text = "The message request expired. Ask for a fresh request from desktop."
-                return@execute
+                return
             }
             val number = uri.removePrefix("tel:")
             val draft = target.optString("message_text").take(500)
@@ -793,7 +813,6 @@ class DialerActivity : Activity() {
             } catch (_: ActivityNotFoundException) {
                 status.text = if (channel == "sms") "No SMS app is available." else "Install WhatsApp or WhatsApp Business to open this chat."
             }
-        })
     }
 
     private fun finishRequest(message: String) {
@@ -906,16 +925,61 @@ class DialerActivity : Activity() {
             .setTitle("Save call outcome")
             .setView(notes)
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
-                if (pairingPreference.isBlank()) return@setPositiveButton
-                payload.put("notes", notes.text.toString())
-                getPreferences(MODE_PRIVATE).edit().putString("outcome:$pairingPreference", payload.toString()).apply()
-                status.text = "Call outcome waiting to sync"
-                renderRequestActions()
-                handler.removeCallbacks(poll)
-                handler.post(poll)
+            .setPositiveButton("Save") { _, _ -> storeOutcome(payload, notes.text.toString()) }
+            .apply {
+                if (payload.optString("outcome") in listOf("Not Answered", "Busy")) {
+                    setNeutralButton("Save + WhatsApp") { _, _ ->
+                        sendFollowUp(payload) { storeOutcome(payload, notes.text.toString()) }
+                    }
+                }
             }
             .show()
+    }
+
+    private fun storeOutcome(payload: JSONObject, notes: String) {
+        if (pairingPreference.isBlank()) return
+        payload.put("notes", notes)
+        getPreferences(MODE_PRIVATE).edit().putString("outcome:$pairingPreference", payload.toString()).apply()
+        status.text = "Call outcome waiting to sync"
+        renderRequestActions()
+        handler.removeCallbacks(poll)
+        handler.post(poll)
+    }
+
+    // One-tap "Sorry I missed you": the server queues the approved "Missed call follow-up"
+    // template for this call's candidate (only while the call's reservation is open, so it runs
+    // before the outcome is saved). WhatsApp then opens with the draft for the recruiter to send.
+    private fun sendFollowUp(payload: JSONObject, then: () -> Unit) {
+        val command = payload.getString("command_id")
+        execute({
+            val queued = crm("followup_message", command, JSONObject().put("template_id", "missed-call"))
+            if (queued.optString("state") == "queued") crm("open_message", queued.getString("id")) else null
+        }, { target ->
+            if (target == null) status.text = "WhatsApp follow-up isn't available for this candidate."
+            else launchMessage(target)
+            then()
+        }, { error ->
+            status.text = (error as? DialerError)?.message ?: "Could not prepare the WhatsApp follow-up."
+            then()
+        })
+    }
+
+    private fun renderMyDay(day: JSONObject) {
+        fun line(label: String, done: Long, target: Long, unit: String = ""): String {
+            if (target <= 0) return "$label  $done$unit"
+            val mark = if (done >= target) "  ✓" else ""
+            return "$label  $done / $target$unit  (${minOf(100L, done * 100 / target)}%)$mark"
+        }
+        val talkMinutes = day.optLong("talk_seconds") / 60
+        val pending = day.optLong("callbacks_pending")
+        myDay.text = listOf(
+            "My day",
+            line("Calls made", day.optLong("total_dials"), day.optLong("target_dials")),
+            line("Connected", day.optLong("connected_calls"), day.optLong("target_connected")),
+            line("Talk time", talkMinutes, day.optLong("target_talk_minutes"), " min"),
+            "Callbacks  ${day.optLong("callbacks_done")} done" + if (pending > 0) " · $pending still due today" else ""
+        ).joinToString("\n")
+        myDay.visibility = View.VISIBLE
     }
 
     private fun renderRequestActions() {
