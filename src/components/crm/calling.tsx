@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { crmRequest } from "@/lib/crm-api";
+import { CrmLoader } from "@/components/crm/crm-loader";
 import { candidateMessageTemplates } from "@/lib/crm-message-templates";
 import { callbackBookingWindow, callbackIndiaDateTime, callbackTimes, callbackTimeZone } from "@/lib/crm-callback";
 
@@ -724,7 +725,7 @@ export function CallingDashboard({ request, role }: { request: Request; role: St
         <Button type="submit" variant="secondary">Apply filters</Button>
         {role === "recruiter" && <Button asChild><a href="/crm/candidates">Open calling queue</a></Button>}
       </form>
-      {report.pending ? <p role="status">Loading calling activity…</p> : report.error ? <p role="alert">{report.error}</p> : report.data && totals && (
+      {report.pending ? <CrmLoader label="Loading calling activity…" /> : report.error ? <p role="alert">{report.error}</p> : report.data && totals && (
         <div className="grid gap-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {([["Recorded calls", totals.calls], ["Ready to call now", totals.ready], ["Overdue callbacks now", totals.overdue], ["Requested resumes received", totals.resumes]] as const)

@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { crmRequest } from "@/lib/crm-api";
 import { csvCell } from "@/lib/crm-spreadsheet";
+import { CrmLoader } from "@/components/crm/crm-loader";
 
 type Request = typeof crmRequest;
 type Counts = {
@@ -118,7 +119,7 @@ export function DialerReport({ request, canApproveApp }: { request: Request; can
       <span className="text-xs text-slate-500">Up to 93 days</span>
     </form>
 
-    {team.error ? <p role="alert" className="text-sm text-red-700">{team.error}</p> : team.pending && !data ? <p role="status" className="text-sm">Loading calling records…</p> : data && <>
+    {team.error ? <p role="alert" className="text-sm text-red-700">{team.error}</p> : team.pending && !data ? <CrmLoader label="Loading calling records…" /> : data && <>
       <p className="mb-3 text-sm text-slate-600">
         {data.from === data.to ? showDay(data.from) : `${showDay(data.from)} – ${showDay(data.to)}`} · {data.totals.recruiters} recruiters
         {live && " · updates every 30 seconds"}

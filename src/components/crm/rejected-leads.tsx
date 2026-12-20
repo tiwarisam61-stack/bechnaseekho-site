@@ -3,6 +3,7 @@ import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { CrmLoader } from "@/components/crm/crm-loader";
 import type { crmRequest } from "@/lib/crm-api";
 import { callbackBookingWindow } from "@/lib/crm-callback";
 
@@ -230,7 +231,7 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
       <Button type="submit">Apply dates</Button>
     </form>
     {feedback && <p role="status" className="text-sm">{feedback}</p>}
-    {error ? <p role="alert">{error}</p> : !rows ? <p>Loading rejected leads…</p> : !rows.length ? <p>No rejected leads found.</p> :
+    {error ? <p role="alert">{error}</p> : !rows ? <CrmLoader label="Loading rejected leads…" /> : !rows.length ? <p>No rejected leads found.</p> :
       <ul className="grid gap-3">{rows.map((row) => {
         const key = row.id + row.rejected_at;
         return <li key={key}><Card className="p-4">

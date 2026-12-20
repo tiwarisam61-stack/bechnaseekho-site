@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { CrmLoader } from "@/components/crm/crm-loader";
 import {
   ChevronRight,
   ChevronDown,
@@ -203,6 +204,8 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : "This operation failed.";
 }
 function message(text: string) {
+  // Loading states show the animated BechNaSeekho logo; errors and empty states stay plain text.
+  if (/^(Loading|Checking your access)/.test(text)) return <CrmLoader label={text} />;
   return (
     <p role="status" className="my-3 text-sm text-slate-700">
       {text}
@@ -329,7 +332,7 @@ function CrmEmployeeWorkspace({
         <Card className="p-8">
           <h1 className="text-2xl font-bold">CareerSync CRM</h1>
           {session.pending ? (
-            message("Checking your access…")
+            <CrmLoader label="Checking your access…" size="large" />
           ) : session.status === 401 || session.status === 403 ? (
             <EmployeeLogin
               denied={session.status === 403}

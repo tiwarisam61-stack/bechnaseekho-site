@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { crmRequest } from "@/lib/crm-api";
+import { CrmLoader } from "@/components/crm/crm-loader";
 
 type Request = typeof crmRequest;
 type Staff = { uid: string; name: string; role: "leader" | "recruiter" };
@@ -141,7 +142,7 @@ export function HiringGroups({ request, management }: { request: Request; manage
     {(error || feedback) && <p role="status" className="text-sm">{error || feedback}</p>}
     {management && data && <Card className="p-4"><details><summary className="cursor-pointer font-semibold">Create hiring group</summary>
       <GroupForm key={revision} staff={data.staff} onSave={mutate} /></details></Card>}
-    {!data ? <p>Loading groups…</p> : groups.length === 0 ? <p>No hiring groups in your scope.</p> :
+    {!data ? <CrmLoader label="Loading groups…" /> : groups.length === 0 ? <p>No hiring groups in your scope.</p> :
       <div className="grid gap-3 xl:grid-cols-3">{groups.map((group) => <Card key={group.id} className="p-4">
         <h2 className="text-lg font-semibold">{group.name}</h2>
         <p className="text-sm text-slate-600">{group.code} · {group.status} · {group.daily_limit} fresh leads/day</p>
