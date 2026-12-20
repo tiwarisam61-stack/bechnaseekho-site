@@ -987,8 +987,52 @@ function TeamRecruiters({ request, leads }: {
 
 // Finds a candidate by exact mobile number or email and shows their details. Uses the same list operation
 // as the page, so the server applies the caller's usual candidate scope.
-function CandidateLookup({ request, operation, scope }: {
-  request: Request; operation: string; scope: { mine: boolean; recruiter?: string; leader?: string };
+type LookupGroups = { groups: { name: string; status: string; recruiters: { uid: string }[] }[] };
+
+// Management's search result: Candidate ID, name, city, assigned recruiter and their hiring group.
+// The ID and name open the candidate's profile. Recruiter names and groups come from the
+// Management-only direct_recruiters and hiring_groups_list operations.
+function LookupSummary({ request, rows }: { request: Request; rows: Candidate[] }) {
+  const recruiters = useLoad<Recruiter[]>(request, "direct_recruiters");
+  const groups = useLoad<LookupGroups>(request, hostedStaging ? "hiring_groups_list" : "direct_recruiters");
+  const nameOf = (uid?: string) => recruiters.data?.find((user) => user.uid === uid);
+  const groupOf = (uid?: string) => {
+    if (!uid) return "—";
+    if (!hostedStaging) return nameOf(uid)?.team || "—";
+    if (groups.pending) return "Loading…";
+    const names = (groups.data?.groups ?? [])
+      .filter((group) => group.status !== "archived" && group.recruiters.some((user) => user.uid === uid))
+      .map((group) => group.name);
+    return names.length ? names.join(", ") : "No hiring group";
+  };
+  return (
+    <div className="mt-3 overflow-x-auto rounded-lg border">
+      <table className="w-full min-w-[36rem] text-left text-sm">
+        <thead className="border-b bg-slate-50">
+          <tr><th className="p-3">Candidate ID</th><th className="p-3">Name</th><th className="p-3">City</th>
+            <th className="p-3">Assigned recruiter</th><th className="p-3">Group</th></tr>
+        </thead>
+        <tbody className="divide-y bg-white">
+          {rows.map((row) => {
+            const uid = row.recruiter ?? row.assigned_recruiter;
+            const recruiter = nameOf(uid);
+            return <tr key={row.id}>
+              <td className="p-3"><a className="font-medium text-blue-700 underline-offset-2 hover:underline" href={"/crm/candidates/" + row.id}>
+                {row.candidate_code ?? row.external_candidate_id ?? "Open"}</a></td>
+              <td className="p-3"><a className="font-medium text-blue-700 underline-offset-2 hover:underline" href={"/crm/candidates/" + row.id}>{row.name}</a></td>
+              <td className="p-3">{row.city || "—"}</td>
+              <td className="p-3">{!uid ? "Unassigned" : recruiter?.label ?? (recruiters.pending ? "Loading…" : "Recruiter not listed")}</td>
+              <td className="p-3">{groupOf(uid)}</td>
+            </tr>;
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CandidateLookup({ request, operation, scope, management }: {
+  request: Request; operation: string; scope: { mine: boolean; recruiter?: string; leader?: string }; management: boolean;
 }) {
   const [value, setValue] = useState("");
   const [state, setState] = useState<{ pending?: boolean; error?: string; rows?: Candidate[]; searched?: string }>({});
@@ -1022,7 +1066,8 @@ function CandidateLookup({ request, operation, scope }: {
       </form>
       {state.error && <p className="mt-2 text-sm text-red-700" role="alert">{state.error}</p>}
       {state.rows && !state.rows.length && <p className="mt-3 text-sm text-slate-600" role="status">No candidate found with {state.searched}.</p>}
-      {state.rows?.map((row) => (
+      {management && state.rows && state.rows.length > 0 && <LookupSummary request={request} rows={state.rows} />}
+      {!management && state.rows?.map((row) => (
         <div key={row.id} className="mt-3 rounded-lg border bg-slate-50 p-4 text-sm">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
@@ -1037,8 +1082,6 @@ function CandidateLookup({ request, operation, scope }: {
               ["Email", row.mail_ids?.join(", ")],
               ["City", [row.city, row.state].filter(Boolean).join(", ")],
               ["Contact status", row.contact_status],
-              ["Recruiter", row.assigned_recruiter ?? row.recruiter],
-              ["Team leader", row.team_leader],
               ["Experience", row.experience],
               ["Skills", row.skills],
               ["Added on", row.created_at && new Date(row.created_at).toLocaleDateString("en-IN", { timeZone: callbackTimeZone })],
@@ -1146,7 +1189,7 @@ function CandidateList({
         }
       />
       {!allocation && <CandidateLookup request={request} operation={listOperation}
-        scope={{ mine, recruiter: recruiter?.uid, leader: leaderUid }} />}
+        scope={{ mine, recruiter: recruiter?.uid, leader: leaderUid }} management={person.role === "management"} />}
       <form
         className="mb-4 flex flex-wrap gap-2"
         onSubmit={(event) => {
