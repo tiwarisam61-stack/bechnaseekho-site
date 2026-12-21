@@ -393,7 +393,7 @@ function CrmEmployeeWorkspace({
     ...(callingPilot && lead(person) ? ([["/crm/untouched-leads", "Untouched leads", AlarmClock]] as const) : []),
     ...(callingPilot && lead(person) ? ([["/crm/scorecard", "Scorecard", Target]] as const) : []),
     ...(callingPilot && person.role === "management" ? ([["/crm/lead-sources", "Lead sources", PieChart]] as const) : []),
-    ...(callingPilot && lead(person) ? ([["/crm/requirements", "Requirements", ClipboardList]] as const) : []),
+    ...(callingPilot && (lead(person) || person.role === "recruiter") ? ([["/crm/requirements", "Requirements", ClipboardList]] as const) : []),
     ...(callingPilot && lead(person) ? ([["/crm/hiring-funnel", "Hiring funnel", Filter]] as const) : []),
     ...(callingPilot && (lead(person) || person.role === "recruiter") ? ([["/crm/joining-followups", "Joining follow-ups", CalendarCheck]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/hiring-groups", "Hiring Groups", Users]] as const) : []),
@@ -410,8 +410,8 @@ function CrmEmployeeWorkspace({
     content = <UntouchedLeads request={request} management={person.role === "management"} />;
   else if (callingPilot && lead(person) && path === "/crm/scorecard")
     content = <RecruiterScorecard request={request} management={person.role === "management"} />;
-  else if (callingPilot && lead(person) && path === "/crm/requirements")
-    content = <RequirementsBoard request={request} management={person.role === "management"} />;
+  else if (callingPilot && (lead(person) || person.role === "recruiter") && path === "/crm/requirements")
+    content = <RequirementsBoard request={request} management={person.role === "management"} recruiter={person.role === "recruiter"} />;
   else if (callingPilot && lead(person) && path === "/crm/hiring-funnel")
     content = <HiringFunnel request={request} />;
   else if (callingPilot && (lead(person) || person.role === "recruiter") && path === "/crm/joining-followups")

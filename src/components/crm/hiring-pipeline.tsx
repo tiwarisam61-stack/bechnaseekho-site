@@ -36,7 +36,7 @@ function useOperation<T>(request: Request, operation: string, input: object, ref
 export type Requirement = {
   id: string; company: string; role_title: string; city?: string; salary?: string; openings: number;
   status: "Open" | "On hold" | "Filled" | "Closed"; notes?: string; created_at: string;
-  interviews: number; selected: number; joined: number; remaining: number;
+  interviews: number; selected: number; joined: number; filled?: number; remaining: number;
 };
 type RequirementCandidate = {
   id: string; candidate_id: string; candidate_name: string; candidate_code?: string; recruiter: string;
@@ -50,7 +50,7 @@ const statusBadge: Record<Requirement["status"], string> = {
 };
 const blank = { company: "", role_title: "", city: "", salary: "", openings: 1, status: "Open" as Requirement["status"], notes: "" };
 
-export function RequirementsBoard({ request, management }: { request: Request; management: boolean }) {
+export function RequirementsBoard({ request, management, recruiter = false }: { request: Request; management: boolean; recruiter?: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const [show, setShow] = useState<"active" | "all">("active");
   const [editing, setEditing] = useState<Partial<Requirement> | null>(null);
@@ -58,18 +58,21 @@ export function RequirementsBoard({ request, management }: { request: Request; m
   const state = useOperation<Requirement[]>(request, "phase2_requirements", {}, refresh);
   const rows = (state.data ?? []).filter((row) => show === "all" || row.status === "Open" || row.status === "On hold");
   const open = (state.data ?? []).filter((row) => row.status === "Open");
-  const totals = open.reduce((sum, row) => ({ openings: sum.openings + row.openings, joined: sum.joined + row.joined, remaining: sum.remaining + row.remaining }),
+  const totals = open.reduce((sum, row) => ({ openings: sum.openings + row.openings, joined: sum.joined + (row.filled ?? row.joined), remaining: sum.remaining + row.remaining }),
     { openings: 0, joined: 0, remaining: 0 });
+  const mine = recruiter ? "Your " : "";
 
   return <>
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Requirements</h1>
-        <p className="text-sm text-slate-600">Client openings. Recruiters pick an opening when they book an interview, so each one shows its progress.</p>
+        <p className="text-sm text-slate-600">{recruiter
+          ? "Open client positions. When you book an interview from a candidate's page, choose the opening so it counts here."
+          : "Client openings. Recruiters pick an opening when they book an interview, so each one shows its progress."}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         {state.data && <Button type="button" variant="outline" onClick={() => downloadCsv(`requirements-${istDay()}.csv`,
-          ["Company", "Role", "City", "Salary", "Status", "Openings", "Interviews", "Selected", "Joined", "Still open"],
+          ["Company", "Role", "City", "Salary", "Status", "Openings", `${mine}Interviews`, `${mine}Selected`, `${mine}Joined`, "Still open"],
           rows.map((row) => [row.company, row.role_title, row.city ?? "", row.salary ?? "", row.status, row.openings, row.interviews, row.selected, row.joined, row.remaining]))}>
           Export to Excel</Button>}
         {management && <Button type="button" onClick={() => setEditing({ ...blank })}>Add opening</Button>}
@@ -79,18 +82,18 @@ export function RequirementsBoard({ request, management }: { request: Request; m
       onSaved={() => { setEditing(null); setRefresh((value) => value + 1); }} />}
     {state.pending && !state.data ? <CrmLoader label="Loading requirements…" /> : state.error ? <p role="alert" className="text-red-700">{state.error}</p> : <>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="p-4"><p className="text-sm text-slate-600">Open requirements</p><p className="text-3xl font-bold">{open.length}</p></Card>
+        <Card className="p-4"><p className="text-sm text-slate-600">Open openings</p><p className="text-3xl font-bold">{open.length}</p></Card>
         <Card className="p-4"><p className="text-sm text-slate-600">Positions</p><p className="text-3xl font-bold">{totals.openings}</p></Card>
-        <Card className="p-4"><p className="text-sm text-slate-600">Joined</p><p className="text-3xl font-bold text-emerald-700">{totals.joined}</p></Card>
+        <Card className="p-4"><p className="text-sm text-slate-600">Positions filled</p><p className="text-3xl font-bold text-emerald-700">{totals.joined}</p></Card>
         <Card className="p-4"><p className="text-sm text-slate-600">Still to fill</p><p className="text-3xl font-bold text-amber-700">{totals.remaining}</p></Card>
       </div>
-      <div className="mb-3 flex gap-2" role="group" aria-label="Show">
+      {!recruiter && <div className="mb-3 flex gap-2" role="group" aria-label="Show">
         <Button type="button" size="sm" variant={show === "active" ? "default" : "outline"} onClick={() => setShow("active")}>Open and on hold</Button>
         <Button type="button" size="sm" variant={show === "all" ? "default" : "outline"} onClick={() => setShow("all")}>All, including filled and closed</Button>
-      </div>
-      {!rows.length ? <p className="text-sm">{management ? "No openings yet. Use Add opening to record a client requirement." : "No openings yet."}</p> :
+      </div>}
+      {!rows.length ? <p className="text-sm">{management ? "No openings yet. Use Add opening to record a client requirement." : "No open openings right now."}</p> :
         <div className="grid gap-3">{rows.map((row) => {
-          const filled = Math.min(100, Math.floor((row.joined * 100) / row.openings));
+          const filled = Math.min(100, Math.floor(((row.filled ?? row.joined) * 100) / row.openings));
           return <Card key={row.id} className="p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -102,13 +105,13 @@ export function RequirementsBoard({ request, management }: { request: Request; m
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-5">
               <p><span className="text-slate-600">Positions</span><br /><b>{row.openings}</b></p>
-              <p><span className="text-slate-600">Interviews</span><br /><b>{row.interviews}</b></p>
-              <p><span className="text-slate-600">Selected</span><br /><b>{row.selected}</b></p>
-              <p><span className="text-slate-600">Joined</span><br /><b className="text-emerald-700">{row.joined}</b></p>
+              <p><span className="text-slate-600">{mine}{mine ? "interviews" : "Interviews"}</span><br /><b>{row.interviews}</b></p>
+              <p><span className="text-slate-600">{mine}{mine ? "selected" : "Selected"}</span><br /><b>{row.selected}</b></p>
+              <p><span className="text-slate-600">{mine}{mine ? "joined" : "Joined"}</span><br /><b className="text-emerald-700">{row.joined}</b></p>
               <p><span className="text-slate-600">Still open</span><br /><b className="text-amber-700">{row.remaining}</b></p>
             </div>
             <div className="mt-2 h-2 rounded bg-slate-200"><div className="h-2 rounded bg-emerald-500" style={{ width: `${filled}%` }} /></div>
-            <div className="mt-3 flex flex-wrap gap-2">
+            {!recruiter && <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="outline" onClick={() => setOpened(opened === row.id ? undefined : row.id)}>
                 {opened === row.id ? "Hide candidates" : "Candidates"}</Button>
               {management && <Button type="button" size="sm" variant="outline" onClick={() => setEditing(row)}>Edit</Button>}
@@ -116,7 +119,7 @@ export function RequirementsBoard({ request, management }: { request: Request; m
                 await request("phase2_requirement_save", { ...row, status: "Filled" });
                 setRefresh((value) => value + 1);
               }}>Mark filled</Button>}
-            </div>
+            </div>}
             {opened === row.id && <RequirementCandidates request={request} id={row.id} />}
           </Card>;
         })}</div>}

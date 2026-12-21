@@ -38,6 +38,7 @@ test("requirements board, joining follow-ups and hiring funnel", async () => {
       end $f$;
     `);
     await db.exec(await migration("20261221008100_local_requirements_followups_funnel.sql"));
+    await db.exec(await migration("20261221008200_local_requirements_for_recruiters.sql"));
     const { rows: [{ today }] } = await db.query(`select (now() at time zone 'Asia/Kolkata')::date::text as today`);
     const daysAgo = async (n) => (await db.query(`select ((now() at time zone 'Asia/Kolkata')::date-$1::int)::text as d`, [n])).rows[0].d;
 
@@ -75,6 +76,9 @@ test("requirements board, joining follow-ups and hiring funnel", async () => {
     assert.equal(board.at(-1).id, closed, "closed openings sort last");
     const recruiterBoard = await operation(db, "recruiter", "phase2_requirements", {});
     assert.deepEqual(recruiterBoard.map((item) => item.id), [opening], "recruiters see open ones only");
+    const other = (await operation(db, "recruiter2", "phase2_requirements", {}))[0];
+    assert.deepEqual([other.interviews, other.joined, other.filled, other.remaining], [0, 0, 1, 2],
+      "another recruiter sees only their own counts but the real positions left");
     const people = await operation(db, "management", "phase2_requirement_candidates", { id: opening });
     assert.equal(people.length, 1);
     assert.equal(people[0].outcome, "Selected");
