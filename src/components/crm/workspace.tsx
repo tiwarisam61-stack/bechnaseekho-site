@@ -925,7 +925,7 @@ function Overview({ request, role }: { request: Request; role: Session["role"] }
                     </Card>
                   ))}
                 </div>
-                <Card className="mt-6 p-5">
+                {callingPilot && role !== "marketing" ? <AllocationStats request={request} /> : <Card className="mt-6 p-5">
                   <h2 className="text-lg font-bold">Recruiter allocation</h2>
                   {state.data.allocation.length === 0 ? (
                     message("No active assignments in your view.")
@@ -939,10 +939,68 @@ function Overview({ request, role }: { request: Request; role: Session["role"] }
                       ))}
                     </ul>
                   )}
-                </Card>
+                </Card>}
               </>
             )}
     </>
+  );
+}
+
+type AllocationRow = { uid: string; label: string; team: string; total: number; assigned_today: number;
+  rejected: number; rejected_today: number; interviews: number; interviews_upcoming: number };
+
+function AllocationStats({ request }: { request: Request }) {
+  const state = useLoad<AllocationRow[]>(request, "phase2_allocation_stats");
+  const rows = state.data ?? [];
+  const sum = (key: keyof AllocationRow) => rows.reduce((total, row) => total + Number(row[key]), 0);
+  const cell = "px-3 py-3 text-right tabular-nums";
+  const small = (value: number, text: string) => value > 0
+    ? <span className="block text-xs font-normal text-slate-500">{value} {text}</span> : null;
+  return (
+    <Card className="mt-6 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold">Recruiter allocation</h2>
+        <Button type="button" size="sm" variant="outline" disabled={state.pending} onClick={state.reload}>Refresh</Button>
+      </div>
+      {state.pending && !state.data ? message("Loading recruiter allocation…")
+        : state.error ? message(state.error)
+        : rows.length === 0 ? message("No recruiters in your view.")
+        : <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead>
+              <tr className="border-b text-left text-xs uppercase tracking-wide text-slate-600">
+                <th scope="col" className="px-3 py-2 font-semibold">Recruiter</th>
+                <th scope="col" className="px-3 py-2 text-right font-semibold">Total leads</th>
+                <th scope="col" className="px-3 py-2 text-right font-semibold">Assigned today</th>
+                <th scope="col" className="px-3 py-2 text-right font-semibold">Rejected leads</th>
+                <th scope="col" className="px-3 py-2 text-right font-semibold">Interviews scheduled</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {rows.map((row) => (
+                <tr key={row.uid}>
+                  <th scope="row" className="px-3 py-3 text-left font-normal">{row.label}</th>
+                  <td className={cell + " font-bold"}>{row.total}</td>
+                  <td className={cell + (row.assigned_today ? " font-semibold text-blue-700" : " text-slate-500")}>{row.assigned_today}</td>
+                  <td className={cell + " font-semibold"}>{row.rejected}{small(row.rejected_today, "today")}</td>
+                  <td className={cell + " font-semibold"}>{row.interviews}{small(row.interviews_upcoming, "upcoming")}</td>
+                </tr>
+              ))}
+            </tbody>
+            {rows.length > 1 && <tfoot>
+              <tr className="border-t-2 font-bold">
+                <th scope="row" className="px-3 py-3 text-left">Total</th>
+                <td className={cell}>{sum("total")}</td>
+                <td className={cell}>{sum("assigned_today")}</td>
+                <td className={cell}>{sum("rejected")}</td>
+                <td className={cell}>{sum("interviews")}</td>
+              </tr>
+            </tfoot>}
+          </table>
+          <p className="mt-3 text-xs text-slate-600">Total leads are the leads each recruiter holds now. Assigned today counts IST today.
+            Rejected leads and interviews scheduled are all-time totals.</p>
+        </div>}
+    </Card>
   );
 }
 
