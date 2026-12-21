@@ -18,13 +18,13 @@ type Report = {
 };
 
 // IST calendar dates as YYYY-MM-DD.
-const istDay = (date = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(date);
+export const istDay = (date = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(date);
 const shift = (day: string, days: number) => {
   const value = new Date(day + "T12:00:00+05:30");
   value.setUTCDate(value.getUTCDate() + days);
   return istDay(value);
 };
-function periods() {
+export function periods() {
   const today = istDay();
   const monthStart = today.slice(0, 8) + "01";
   const lastMonthEnd = shift(monthStart, -1);
@@ -43,7 +43,7 @@ export function talkTime(seconds: number) {
   if (seconds >= 60) return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
   return `${seconds} s`;
 }
-const percent = (part: number, whole: number) => (whole > 0 ? `${Math.floor((part * 100) / whole)}%` : "0%");
+export const percent = (part: number, whole: number) => (whole > 0 ? `${Math.floor((part * 100) / whole)}%` : "0%");
 
 function useReport(request: Request, from: string, to: string, recruiter?: string, refreshMs = 0) {
   const [state, setState] = useState<{ data?: Report; error?: string; pending: boolean }>({ pending: true });

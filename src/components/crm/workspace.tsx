@@ -17,6 +17,9 @@ import {
   BadgeCheck,
   Activity,
   BarChart3,
+  AlarmClock,
+  Target,
+  PieChart,
 } from "lucide-react";
 import { CandidateDeviceLog, CandidateOutcomeHistory, CallingCandidateDetails, CallingDashboard, ManualCall, StagingTestNumberApproval } from "@/components/crm/calling";
 import { HiringGroups } from "@/components/crm/hiring-groups";
@@ -24,6 +27,7 @@ import { CandidateName, RejectCandidateLead, RejectedLeads } from "@/components/
 import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
+import { downloadCsv, RecruiterScorecard, SourcePerformance, UntouchedLeads } from "@/components/crm/management-insights";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -382,6 +386,9 @@ function CrmEmployeeWorkspace({
       : []),
     ...(callingPilot && lead(person) ? ([["/crm/real-time", "Real Time Panel", Activity]] as const) : []),
     ...(callingPilot && lead(person) ? ([["/crm/dialer-report", "Dialer report", BarChart3]] as const) : []),
+    ...(callingPilot && lead(person) ? ([["/crm/untouched-leads", "Untouched leads", AlarmClock]] as const) : []),
+    ...(callingPilot && lead(person) ? ([["/crm/scorecard", "Scorecard", Target]] as const) : []),
+    ...(callingPilot && person.role === "management" ? ([["/crm/lead-sources", "Lead sources", PieChart]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/hiring-groups", "Hiring Groups", Users]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/rejected-leads", "Rejected leads", History]] as const) : []),
   ] as const;
@@ -392,6 +399,12 @@ function CrmEmployeeWorkspace({
     content = <RealTimePanel request={request} />;
   else if (callingPilot && lead(person) && path === "/crm/dialer-report")
     content = <DialerReport request={request} canApproveApp={hostedStaging && person.role === "management"} />;
+  else if (callingPilot && lead(person) && path === "/crm/untouched-leads")
+    content = <UntouchedLeads request={request} management={person.role === "management"} />;
+  else if (callingPilot && lead(person) && path === "/crm/scorecard")
+    content = <RecruiterScorecard request={request} management={person.role === "management"} />;
+  else if (callingPilot && person.role === "management" && path === "/crm/lead-sources")
+    content = <SourcePerformance request={request} />;
   else if (hostedStaging && lead(person) && path === "/crm/hiring-groups")
     content = <HiringGroups request={request} management={person.role === "management"} />;
   else if (hostedStaging && lead(person) && path === "/crm/rejected-leads")
@@ -1226,6 +1239,7 @@ function CandidateList({
   const [selectingDate, setSelectingDate] = useState(false);
   const [assignmentResult, setAssignmentResult] = useState("");
   const [assigning, setAssigning] = useState(false);
+  const [exporting, setExporting] = useState("");
   const mine = path.endsWith("my-candidates");
   const allocation = path.endsWith("allocations");
   const bulkRole = assignmentControls && (person.role === "management" || person.role === "leader") ? person.role : null;
@@ -1248,6 +1262,36 @@ function CandidateList({
   const selectionDisabled = state.pending || assigning || selectingDate;
   const canSelectDate = bulkRole === "management" && !mine && !recruiter &&
     filters.assignment === "unassigned" && Boolean(filters.added_from && filters.added_through);
+
+  // Management only: every lead matching the applied filters, up to 5,000 rows, logged in the audit log first.
+  async function exportCandidates() {
+    const limit = 5000;
+    setExporting("Collecting leads…");
+    try {
+      const rows: Candidate[] = [];
+      let next: { after: string; after_id: string } | undefined;
+      for (;;) {
+        const page = await request<Candidate[]>(listOperation, { ...listInput, ...next });
+        rows.push(...page);
+        setExporting(`Collecting leads… ${rows.length}`);
+        const last = page.at(-1);
+        if (page.length < 25 || !last || rows.length >= limit) break;
+        if (last.id === next?.after_id) throw new Error("Could not finish loading the leads.");
+        next = { after: last.created_at, after_id: last.id };
+      }
+      const shown = rows.slice(0, limit);
+      await request("phase2_export_log", { rows: shown.length });
+      downloadCsv(`candidates-${new Date().toISOString().slice(0, 10)}.csv`,
+        ["Candidate ID", "Name", "Mobile", "Email", "City", "State", "Experience", "Skills", "Contact status", "Restriction",
+          "Recruiter", "Group", "Added on"],
+        shown.map((row) => [row.candidate_code ?? "", row.name, (row.mobile_numbers ?? []).join(" / "), (row.mail_ids ?? []).join(" / "),
+          row.city ?? "", row.state ?? "", row.experience ?? "", row.skills ?? "", row.contact_status, row.restriction,
+          assigneeName(row), assigneeGroup(row), new Date(row.created_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })]));
+      setExporting(rows.length > limit ? `Exported the first ${limit} leads. Narrow the filters to export the rest.` : `Exported ${shown.length} leads.`);
+    } catch (reason) {
+      setExporting(errorText(reason));
+    }
+  }
 
   async function selectUploadDate() {
     setSelectingDate(true);
@@ -1285,12 +1329,19 @@ function CandidateList({
               <Button asChild variant="outline"><a href="/crm/archived-leads">Archived leads</a></Button>
             </div>
           ) : !recruiter && (lead(person) || person.role === "marketing") && (
-            <Button asChild>
-              <a href="/crm/candidates/new">Add Candidate</a>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {person.role === "management" && !allocation && (
+                <Button type="button" variant="outline" disabled={exporting.startsWith("Collecting") || directory.pending}
+                  onClick={() => void exportCandidates()}>Export to Excel</Button>
+              )}
+              <Button asChild>
+                <a href="/crm/candidates/new">Add Candidate</a>
+              </Button>
+            </div>
           )
         }
       />
+      {exporting && <p role="status" className="mb-3 text-sm">{exporting}</p>}
       {!allocation && <CandidateLookup request={request} operation={listOperation}
         scope={{ mine, recruiter: recruiter?.uid, leader: leaderUid }} management={person.role === "management"} />}
       <form
