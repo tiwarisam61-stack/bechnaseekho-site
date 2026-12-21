@@ -7,7 +7,7 @@ export class CrmRequestError extends Error {
 }
 
 export function uploadCrmResume(id: string, pdf?: File) {
-  return crmFetch<{ sheet: string }>({
+  return crmFetch<{ sheet: string; website?: "sent" | "pending" | "off" }>({
     headers: {
       "X-CareerSync-Resume": pdf ? "upload" : "sync",
       "X-CareerSync-Candidate": id,

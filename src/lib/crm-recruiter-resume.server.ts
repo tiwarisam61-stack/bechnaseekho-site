@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { mirrorResume } from "@/lib/crm-resume-sheet.server";
+import { sendQueuedResumesToWebsite, websiteResumeSyncConfigured } from "@/lib/crm-website-resume.server";
 
 const maxBytes = 3 * 1024 * 1024;
 type ResumeReceipt = { sheet_ids: string[]; received_at: string | null };
@@ -19,6 +20,7 @@ export async function recruiterResume(actor: string, request: Request, operation
     { status: 503, body: { error: "Resume upload is unavailable." } };
 
   let receipt = check.data as ResumeReceipt;
+  let uploadedPath: string | null = null;
   if (operation === "upload") {
     if (request.headers.get("X-CareerSync-Resume-Consent") !== "confirmed" ||
       request.headers.get("Content-Type") !== "application/pdf")
@@ -59,11 +61,18 @@ export async function recruiterResume(actor: string, request: Request, operation
         { status: 503, body: { error: "CRM could not confirm the save. Check the resume list before retrying." } };
     }
     receipt = saved.data as ResumeReceipt;
+    uploadedPath = path;
   }
+  // Copy new resumes to the BechNaSeekho website (also retries earlier ones that failed).
+  const website = await sendQueuedResumesToWebsite(3);
   if (!receipt.received_at)
     return { status: 404, body: { error: "Upload a recruiter resume before syncing the sheet." } };
   return {
     status: 200,
-    body: { sheet: await mirrorResume(receipt.sheet_ids, receipt.received_at) },
+    body: {
+      sheet: await mirrorResume(receipt.sheet_ids, receipt.received_at),
+      website: !uploadedPath ? undefined : !websiteResumeSyncConfigured() ? "off"
+        : website.get(uploadedPath) ? "sent" : "pending",
+    },
   };
 }

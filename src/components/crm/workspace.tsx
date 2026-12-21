@@ -3728,9 +3728,11 @@ function CandidateResumes({ id, request, canUpload }: { id: string; request: Req
     setFeedback("");
     try {
       const result = await uploadCrmResume(id, pdf);
-      setFeedback(result.sheet === "updated"
+      const website = result.website === "sent" ? " Also saved on the BechNaSeekho website."
+        : result.website === "pending" ? " Website copy pending; the CRM will retry automatically." : "";
+      setFeedback((result.sheet === "updated"
         ? "Google Sheet updated. Resume is stored privately."
-        : `Resume is stored privately. Google Sheet update pending (${result.sheet}).`);
+        : `Resume is stored privately. Google Sheet update pending (${result.sheet}).`) + website);
       if (pdf) state.reload();
       return true;
     } catch (error) {

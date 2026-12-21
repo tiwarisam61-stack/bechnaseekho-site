@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { sendQueuedResumesToWebsite } from "@/lib/crm-website-resume.server";
 
 export async function crmResumeRequest(
   actorUid: string,
@@ -18,7 +19,11 @@ export async function crmResumeRequest(
   });
   if (error?.code === "42501") return { status: 403, body: { error: "Resume access denied." } };
   if (error) return { status: 503, body: { error: "Resume storage is unavailable." } };
-  if (operation === "resume_list") return { status: 200, body: data };
+  if (operation === "resume_list") {
+    // Retry any resume copies to the website that failed earlier.
+    await sendQueuedResumesToWebsite(2);
+    return { status: 200, body: data };
+  }
   const item = operation === "resume_latest" ? data[0] : data.find((entry) => entry.object_path === input.path);
   if (!item) return { status: 404, body: { error: "Resume is unavailable." } };
   const bucket = process.env.SUPABASE_RESUME_BUCKET || "careersync-resumes";

@@ -455,6 +455,7 @@ test("CRM resume signing handles denied and approved candidates without trusting
   const storagePath = "fixture-folder/synthetic.pdf";
   let signedCount = 0;
   const { crmResumeRequest } = loadModule("../src/lib/crm-resumes.server.ts", {
+    "@/lib/crm-website-resume.server": { async sendQueuedResumesToWebsite() { return new Map(); } },
     "@/integrations/supabase/client.server": {
       supabaseAdmin: {
         async rpc(name, input) {
