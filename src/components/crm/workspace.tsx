@@ -20,6 +20,9 @@ import {
   AlarmClock,
   Target,
   PieChart,
+  ClipboardList,
+  CalendarCheck,
+  Filter,
 } from "lucide-react";
 import { CandidateDeviceLog, CandidateOutcomeHistory, CallingCandidateDetails, CallingDashboard, ManualCall, StagingTestNumberApproval } from "@/components/crm/calling";
 import { HiringGroups } from "@/components/crm/hiring-groups";
@@ -27,6 +30,7 @@ import { CandidateName, RejectCandidateLead, RejectedLeads } from "@/components/
 import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
+import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
 import { downloadCsv, RecruiterScorecard, SourcePerformance, UntouchedLeads } from "@/components/crm/management-insights";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -389,6 +393,9 @@ function CrmEmployeeWorkspace({
     ...(callingPilot && lead(person) ? ([["/crm/untouched-leads", "Untouched leads", AlarmClock]] as const) : []),
     ...(callingPilot && lead(person) ? ([["/crm/scorecard", "Scorecard", Target]] as const) : []),
     ...(callingPilot && person.role === "management" ? ([["/crm/lead-sources", "Lead sources", PieChart]] as const) : []),
+    ...(callingPilot && lead(person) ? ([["/crm/requirements", "Requirements", ClipboardList]] as const) : []),
+    ...(callingPilot && lead(person) ? ([["/crm/hiring-funnel", "Hiring funnel", Filter]] as const) : []),
+    ...(callingPilot && (lead(person) || person.role === "recruiter") ? ([["/crm/joining-followups", "Joining follow-ups", CalendarCheck]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/hiring-groups", "Hiring Groups", Users]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/rejected-leads", "Rejected leads", History]] as const) : []),
   ] as const;
@@ -403,6 +410,12 @@ function CrmEmployeeWorkspace({
     content = <UntouchedLeads request={request} management={person.role === "management"} />;
   else if (callingPilot && lead(person) && path === "/crm/scorecard")
     content = <RecruiterScorecard request={request} management={person.role === "management"} />;
+  else if (callingPilot && lead(person) && path === "/crm/requirements")
+    content = <RequirementsBoard request={request} management={person.role === "management"} />;
+  else if (callingPilot && lead(person) && path === "/crm/hiring-funnel")
+    content = <HiringFunnel request={request} />;
+  else if (callingPilot && (lead(person) || person.role === "recruiter") && path === "/crm/joining-followups")
+    content = <JoiningFollowups request={request} />;
   else if (callingPilot && person.role === "management" && path === "/crm/lead-sources")
     content = <SourcePerformance request={request} />;
   else if (hostedStaging && lead(person) && path === "/crm/hiring-groups")
@@ -2595,16 +2608,17 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
   const [time, setTime] = useState("");
   const [company, setCompany] = useState("");
   const [role, setRole] = useState("");
+  const [opening, setOpening] = useState<Requirement>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const now = callbackBookingWindow(new Date());
   const chosenDate = day && callbackCalendarDate(day);
   const isToday = chosenDate === now.day;
   const canSave = !!chosenDate && chosenDate >= now.day && chosenDate <= now.lastDay && !!time &&
-    (!isToday || time > now.time) && !!company && role.trim().length > 0;
+    (!isToday || time > now.time) && (Boolean(opening) || (!!company && role.trim().length > 0));
   function toggle(next: boolean) {
     if (saving) return;
-    if (next) { setDay(undefined); setTime(""); setCompany(""); setRole(""); setError(""); }
+    if (next) { setDay(undefined); setTime(""); setCompany(""); setRole(""); setOpening(undefined); setError(""); }
     onOpenChange(next);
   }
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -2613,7 +2627,9 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
     setSaving(true);
     setError("");
     try {
-      await request("phase2_interview_schedule", { id, company, role_title: role.trim(), interview_at: `${chosenDate}T${time}` });
+      await request("phase2_interview_schedule", opening
+        ? { id, requirement_id: opening.id, company: opening.company, role_title: opening.role_title, interview_at: `${chosenDate}T${time}` }
+        : { id, company, role_title: role.trim(), interview_at: `${chosenDate}T${time}` });
       onOpenChange(false);
       onScheduled();
     } catch (reason) {
@@ -2644,6 +2660,8 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
             ))}
           </select>
         </label>
+        {open && <OpeningPicker request={request} value={opening?.id ?? ""} disabled={saving} onChange={setOpening} />}
+        {!opening && <>
         <label className="grid gap-1 text-sm font-medium">
           Company
           <select className={selectStyle} required value={company} disabled={saving} onChange={(event) => setCompany(event.target.value)}>
@@ -2655,6 +2673,7 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
           Role
           <Input value={role} maxLength={120} required disabled={saving} onChange={(event) => setRole(event.target.value)} />
         </label>
+        </>}
         {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
         <Button type="submit" className="bg-emerald-600 text-white hover:bg-emerald-700" disabled={!canSave || saving}>
           {saving ? "Scheduling…" : "Schedule interview"}
@@ -2713,6 +2732,7 @@ function CandidateInterviews({ request, id, canConfirm }: { request: Request; id
   const state = useLoad<InterviewRow[]>(request, "phase2_candidate_interviews", JSON.stringify({ id }));
   const [editing, setEditing] = useState<InterviewRow>();
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [opening, setOpening] = useState<Requirement>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
@@ -2725,7 +2745,11 @@ function CandidateInterviews({ request, id, canConfirm }: { request: Request; id
     setFeedback("");
     setError("");
     try {
-      await request(operation, { id, ...Object.fromEntries(new FormData(event.currentTarget)), interview_id: interviewId });
+      const fields = Object.fromEntries(new FormData(event.currentTarget));
+      await request(operation, { id, ...fields, interview_id: interviewId,
+        ...(operation === "phase2_interview_schedule" && opening && !interviewId
+          ? { requirement_id: opening.id, company: opening.company, role_title: opening.role_title } : {}) });
+      setOpening(undefined);
       setFeedback(operation === "phase2_interview_joined" ? "Joining confirmed and recruiter credited." : "Interview saved.");
       setScheduleOpen(false);
       setEditing(undefined);
@@ -2743,8 +2767,11 @@ function CandidateInterviews({ request, id, canConfirm }: { request: Request; id
     </div>
     {scheduleOpen && <form key={editing?.id ?? "new"} className="mt-3 grid gap-3 sm:grid-cols-2"
       onSubmit={(event) => void save(event, "phase2_interview_schedule", editing?.id)}>
+      {!editing && <div className="sm:col-span-2"><OpeningPicker request={request} value={opening?.id ?? ""} disabled={busy} onChange={setOpening} /></div>}
+      {(editing || !opening) && <>
       <label className="grid gap-1 text-sm">Company<Input name="company" maxLength={120} required defaultValue={editing?.company} /></label>
       <label className="grid gap-1 text-sm">Role<Input name="role_title" maxLength={120} required defaultValue={editing?.role_title} /></label>
+      </>}
       <label className="grid gap-1 text-sm">Interview date and time (IST)
         <Input type="datetime-local" name="interview_at" min={`${now.day}T${now.time}`} required
           defaultValue={initial ? `${initial.day}T${initial.time}` : undefined} />
