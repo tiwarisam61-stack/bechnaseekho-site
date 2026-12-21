@@ -1044,7 +1044,7 @@ function TeamRecruiters({ request, leads }: {
 
 // Finds a candidate by exact mobile number or email and shows their details. Uses the same list operation
 // as the page, so the server applies the caller's usual candidate scope.
-type LookupGroups = { groups: { name: string; status: string; recruiters: { uid: string }[] }[] };
+type LookupGroups = { groups: { id?: string; name: string; status: string; recruiters: { uid: string; name?: string }[] }[] };
 
 // Management's search result: Candidate ID, name, city, assigned recruiter and their hiring group.
 // The ID and name open the candidate's profile. Recruiter names and groups come from the
@@ -1154,9 +1154,15 @@ function CandidateLookup({ request, operation, scope, management }: {
 
 // Recruiter names and hiring groups for the Candidates table (Management and team leaders).
 // Uses the same scoped recruiters and hiring_groups_list operations as the rest of the CRM.
-type AssigneeDirectory = { names: Map<string, string>; groups: Map<string, string[]>; pending: boolean };
+type AssigneeDirectory = {
+  names: Map<string, string>;
+  groups: Map<string, string[]>;
+  staff: Recruiter[];
+  groupList: LookupGroups["groups"];
+  pending: boolean;
+};
 function useAssigneeDirectory(request: Request, enabled: boolean): AssigneeDirectory {
-  const [directory, setDirectory] = useState<AssigneeDirectory>({ names: new Map(), groups: new Map(), pending: enabled });
+  const [directory, setDirectory] = useState<AssigneeDirectory>({ names: new Map(), groups: new Map(), staff: [], groupList: [], pending: enabled });
   useEffect(() => {
     if (!enabled) return;
     let active = true;
@@ -1167,15 +1173,17 @@ function useAssigneeDirectory(request: Request, enabled: boolean): AssigneeDirec
       if (!active) return;
       const staff = people.status === "fulfilled" ? people.value : [];
       const groups = new Map<string, string[]>();
+      const activeGroups = hostedStaging && groupList.status === "fulfilled"
+        ? (groupList.value.groups ?? []).filter((group) => group.status !== "archived") : [];
       if (hostedStaging && groupList.status === "fulfilled") {
-        for (const group of groupList.value.groups ?? []) {
+        for (const group of activeGroups) {
           if (group.status === "archived") continue;
           for (const member of group.recruiters) groups.set(member.uid, [...(groups.get(member.uid) ?? []), group.name]);
         }
       } else if (!hostedStaging) {
         for (const member of staff) if (member.team) groups.set(member.uid, [member.team]);
       }
-      setDirectory({ names: new Map(staff.map((member) => [member.uid, member.label])), groups, pending: false });
+      setDirectory({ names: new Map(staff.map((member) => [member.uid, member.label])), groups, staff, groupList: activeGroups, pending: false });
     });
     return () => { active = false; };
   }, [request, enabled]);
@@ -1208,6 +1216,8 @@ function CandidateList({
     added_from: "",
     added_through: "",
     assignment: "",
+    hiring_group: "",
+    recruiter_filter: "",
   });
   const [cursor, setCursor] = useState<{ after: string; after_id: string }[]>([]);
   const [filters, setFilters] = useState(query);
@@ -1221,7 +1231,7 @@ function CandidateList({
   const bulkRole = assignmentControls && (person.role === "management" || person.role === "leader") ? person.role : null;
   const invalidDateRange = Boolean(query.added_from && query.added_through && query.added_from > query.added_through);
   const listOperation = incoming ? "incoming_leads" : leaderUid ? "leader_recruiter_leads" : "list";
-  const listInput = { ...filters, mine, recruiter: recruiter?.uid, leader: leaderUid };
+  const listInput = { ...filters, mine, recruiter: recruiter?.uid ?? (filters.recruiter_filter || undefined), leader: leaderUid };
   const state = useLoad<Candidate[]>(request, listOperation, JSON.stringify({ ...listInput, ...cursor.at(-1) }));
   const showAssignee = !incoming && (person.role === "management" || person.role === "leader");
   const directory = useAssigneeDirectory(request, showAssignee);
@@ -1330,6 +1340,37 @@ function CandidateList({
             <option value="unassigned">Unassigned</option>
             <option value="assigned">Assigned</option>
           </select>
+        )}
+        {showAssignee && !recruiter && !leaderUid && (
+          <>
+            <select
+              className={selectStyle}
+              aria-label="Hiring group"
+              value={query.hiring_group}
+              onChange={(event) => {
+                const group = directory.groupList.find((item) => item.id === event.target.value);
+                const keep = !group || group.recruiters.some((member) => member.uid === query.recruiter_filter);
+                setQuery({ ...query, hiring_group: event.target.value, recruiter_filter: keep ? query.recruiter_filter : "" });
+              }}
+            >
+              <option value="">All groups</option>
+              {directory.groupList.filter((group) => group.id).map((group) => (
+                <option key={group.id} value={group.id}>{group.name}</option>
+              ))}
+            </select>
+            <select
+              className={selectStyle}
+              aria-label="Recruiter"
+              value={query.recruiter_filter}
+              onChange={(event) => setQuery({ ...query, recruiter_filter: event.target.value })}
+            >
+              <option value="">{directory.pending ? "Loading recruiters…" : "All recruiters"}</option>
+              {directory.staff
+                .filter((member) => !query.hiring_group || directory.groupList.find((group) => group.id === query.hiring_group)
+                  ?.recruiters.some((item) => item.uid === member.uid))
+                .map((member) => <option key={member.uid} value={member.uid}>{member.label}</option>)}
+            </select>
+          </>
         )}
         {person.role === "management" && (
           <div className="flex flex-wrap gap-2">
