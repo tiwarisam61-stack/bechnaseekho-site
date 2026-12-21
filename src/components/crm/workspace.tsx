@@ -1152,6 +1152,36 @@ function CandidateLookup({ request, operation, scope, management }: {
   );
 }
 
+// Recruiter names and hiring groups for the Candidates table (Management and team leaders).
+// Uses the same scoped recruiters and hiring_groups_list operations as the rest of the CRM.
+type AssigneeDirectory = { names: Map<string, string>; groups: Map<string, string[]>; pending: boolean };
+function useAssigneeDirectory(request: Request, enabled: boolean): AssigneeDirectory {
+  const [directory, setDirectory] = useState<AssigneeDirectory>({ names: new Map(), groups: new Map(), pending: enabled });
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    void Promise.allSettled([
+      request<Recruiter[]>("recruiters", {}),
+      hostedStaging ? request<LookupGroups>("hiring_groups_list", {}) : Promise.resolve<LookupGroups>({ groups: [] }),
+    ]).then(([people, groupList]) => {
+      if (!active) return;
+      const staff = people.status === "fulfilled" ? people.value : [];
+      const groups = new Map<string, string[]>();
+      if (hostedStaging && groupList.status === "fulfilled") {
+        for (const group of groupList.value.groups ?? []) {
+          if (group.status === "archived") continue;
+          for (const member of group.recruiters) groups.set(member.uid, [...(groups.get(member.uid) ?? []), group.name]);
+        }
+      } else if (!hostedStaging) {
+        for (const member of staff) if (member.team) groups.set(member.uid, [member.team]);
+      }
+      setDirectory({ names: new Map(staff.map((member) => [member.uid, member.label])), groups, pending: false });
+    });
+    return () => { active = false; };
+  }, [request, enabled]);
+  return directory;
+}
+
 function CandidateList({
   request,
   path,
@@ -1193,6 +1223,12 @@ function CandidateList({
   const listOperation = incoming ? "incoming_leads" : leaderUid ? "leader_recruiter_leads" : "list";
   const listInput = { ...filters, mine, recruiter: recruiter?.uid, leader: leaderUid };
   const state = useLoad<Candidate[]>(request, listOperation, JSON.stringify({ ...listInput, ...cursor.at(-1) }));
+  const showAssignee = !incoming && (person.role === "management" || person.role === "leader");
+  const directory = useAssigneeDirectory(request, showAssignee);
+  const assigneeName = (row: Candidate) => !row.recruiter ? (row.ownership === "Assigned" ? "Assigned" : "Unassigned")
+    : directory.names.get(row.recruiter) ?? (directory.pending ? "Loading…" : "Inactive recruiter");
+  const assigneeGroup = (row: Candidate) => !row.recruiter ? "—" : directory.pending ? "Loading…"
+    : directory.groups.get(row.recruiter)?.join(", ") ?? "No hiring group";
   const eligible = (state.data ?? [])
     .filter((row) => row.restriction === "Available" && row.ownership !== "On Hold")
     .map((row) => row.id);
@@ -1394,7 +1430,7 @@ function CandidateList({
                   ...(stagingHandoffs ? candidateSpreadsheetFields.map(([, label]) => label) :
                     hostedStaging ? ["Candidate ID", "Candidate", "City"] : ["Candidate", "City"]),
                   ...(person.role === "management" ? ["Date added (IST)"] : []),
-                  "Contact status", "Restriction", ...(incoming ? ["Team leader", "Recruiter"] : ["Assignment"]),
+                  "Contact status", "Restriction", ...(incoming ? ["Team leader", "Recruiter"] : showAssignee ? ["Recruiter", "Group"] : ["Assignment"]),
                 ].map((key) => (
                   <th key={key} className="p-4">
                     {key}
@@ -1446,6 +1482,11 @@ function CandidateList({
                     <>
                       <td className="p-4">{row.team_leader ?? "Unassigned"}</td>
                       <td className="p-4">{row.assigned_recruiter ?? "Unassigned"}</td>
+                    </>
+                  ) : showAssignee ? (
+                    <>
+                      <td className="p-4">{assigneeName(row)}</td>
+                      <td className="p-4">{assigneeGroup(row)}</td>
                     </>
                   ) : <td className="p-4">{row.ownership}</td>}
                 </tr>
