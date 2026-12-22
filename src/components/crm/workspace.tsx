@@ -1947,6 +1947,15 @@ function Manual({ request, numbered, joined = false }: { request: Request; numbe
 }
 
 type RecruiterQueueAction = "skip" | "next";
+type QueueLead = { id: string; due_callback?: string | null; priority?: number; interview_at?: string | null };
+
+function queueReason(lead: QueueLead) {
+  if (lead.priority === 0) return lead.interview_at
+    ? `Interview reminder: ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: callbackTimeZone }).format(new Date(lead.interview_at))}`
+    : "Interview reminder";
+  if (lead.priority === undefined) return lead.due_callback ? "Callback due" : "";
+  return ["", "New lead", "Callback due", "Interested: follow up", "Follow-up call"][lead.priority] ?? "";
+}
 
 function RecruiterLeadQueue({ request, person }: { request: Request; person: Session }) {
   const [queueId, setQueueId] = useState(() => crypto.randomUUID());
@@ -1954,7 +1963,7 @@ function RecruiterLeadQueue({ request, person }: { request: Request; person: Ses
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const attempt = useRef<{ candidate: string; action: RecruiterQueueAction; id: string } | undefined>(undefined);
-  const queue = useLoad<{ id: string; due_callback?: string } | null>(request, "recruiter_queue", JSON.stringify({ queue_id: queueId }));
+  const queue = useLoad<QueueLead | null>(request, "recruiter_queue", JSON.stringify({ queue_id: queueId }));
 
   async function move(candidate: string, action: RecruiterQueueAction) {
     if (pending) return;
@@ -1994,7 +2003,7 @@ function RecruiterLeadQueue({ request, person }: { request: Request; person: Ses
           }}
           queueControls={(row) => (
             <div className="flex flex-wrap gap-2">
-              {queue.data?.due_callback && <span className="self-center text-sm font-semibold text-amber-800">Callback due</span>}
+              {queue.data && queueReason(queue.data) && <span className="self-center text-sm font-semibold text-amber-800">{queueReason(queue.data)}</span>}
               <Button type="button" variant="outline" disabled={pending} onClick={() => void move(row.id, "skip")}>Skip this lead</Button>
               <Button type="button" disabled={pending} onClick={() => void move(row.id, "next")}>Next lead</Button>
             </div>
