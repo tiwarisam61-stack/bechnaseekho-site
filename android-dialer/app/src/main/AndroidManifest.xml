@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Callback reminders: on time, and restored after the phone restarts. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="CareerSync Dialer" android:icon="@drawable/bechnaseekho_logo" android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -34,5 +38,8 @@
             <meta-data android:name="android.telecom.IN_CALL_SERVICE_RINGING" android:value="true" />
             <intent-filter><action android:name="android.telecom.InCallService" /></intent-filter>
         </service>
+        <receiver android:name=".CallbackAlertReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+        </receiver>
     </application>
 </manifest>

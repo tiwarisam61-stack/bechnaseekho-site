@@ -105,6 +105,7 @@ class DialerActivity : Activity() {
     private lateinit var myDay: TextView
     private lateinit var records: Button
     @Volatile private var myDayAt = 0L
+    @Volatile private var callbacksAt = 0L
     private data class FirebaseSession(val idToken: String, val refreshToken: String?, val lifetimeSeconds: Long)
     private var deviceKey = ""
     private var commandId: String? = null
@@ -162,6 +163,8 @@ class DialerActivity : Activity() {
                 if (System.currentTimeMillis() - myDayAt > 60_000) runCatching {
                     authed(JSONObject().put("operation", "phase2_my_day").put("input", JSONObject()))
                 }.onSuccess { pending.put("my_day", it); myDayAt = System.currentTimeMillis() }
+                if (System.currentTimeMillis() - callbacksAt > 60_000) runCatching { crm("callbacks").getJSONArray("rows") }
+                    .onSuccess { pending.put("callbacks", it); callbacksAt = System.currentTimeMillis() }
                 Triple(pending, pushRegistered, reported)
             }, { (pending, pushRegistered, reported) ->
                 val id = pending.optString("id").ifBlank { null }
@@ -175,6 +178,7 @@ class DialerActivity : Activity() {
                     if (it == "Outcome saved to CRM." && preferences.getString(outcomeKey, null) == savedOutcome) {
                         preferences.edit().remove(outcomeKey).apply()
                         myDayAt = 0L
+                        callbacksAt = 0L
                         powerCard.text = ""
                         if (powerPaused) powerStatus.text = "Paused · outcome saved. Tap Resume dialing when you are back."
                         else if (powerMode) startPowerCountdown(0, { "" }, ::nextPowerCall)
@@ -200,6 +204,7 @@ class DialerActivity : Activity() {
                 outcomeRequest = pending.optJSONObject("outcome_request")
                 renderInbox(pending)
                 pending.optJSONObject("my_day")?.let(::renderMyDay)
+                pending.optJSONArray("callbacks")?.let { CallbackAlerts.update(this@DialerActivity, it) }
                 // In power dialing, ask for the outcome as soon as the call has ended.
                 outcomeRequest?.let { request ->
                     val requestId = request.optString("id")
@@ -224,6 +229,8 @@ class DialerActivity : Activity() {
             }, onFailure = { error ->
                 if ((error as? DialerError)?.httpStatus == 403) {
                     stopPower("")
+                    CallbackAlerts.clear(this@DialerActivity)
+                    callbacksAt = 0L
                     getPreferences(MODE_PRIVATE).edit().remove(pairingPreference).apply()
                     deviceKey = ""
                     commandId = null
@@ -370,6 +377,8 @@ class DialerActivity : Activity() {
         }
         resetSession = { message ->
                 stopPower("")
+                CallbackAlerts.clear(this)
+                callbacksAt = 0L
                 SessionVault.clear(this)
                 pendingRestore = null
                 refreshToken = null
@@ -735,7 +744,7 @@ class DialerActivity : Activity() {
     override fun onPause() { foreground = false; handler.removeCallbacks(poll); super.onPause() }
     override fun onDestroy() { stopObservingCall(); worker.shutdownNow(); super.onDestroy() }
 
-    private fun dialSelectedRequest(id: String, lead: String? = null) {
+    private fun dialSelectedRequest(id: String, lead: JSONObject? = null) {
         if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE), PHONE_PERMISSION)
             return
@@ -755,7 +764,11 @@ class DialerActivity : Activity() {
             finishRequest("This call request was already handed to Android.")
             return
         }
-        execute({ crm("redeem", id) }, { request ->
+        execute({
+            // Power dialing already has the details; a call requested from the desktop fetches them first.
+            val details = lead ?: runCatching { crm("script", id) }.getOrNull()
+            Pair(crm("redeem", id), details)
+        }, { (request, details) ->
             finishRequest("Request expired. Reopen the call from desktop.")
             val uri = request.optString("uri")
             if (!foreground || !numberUri.matches(uri) ||
@@ -770,7 +783,8 @@ class DialerActivity : Activity() {
                 return@execute
             }
             if (!tracked) observeCall(reportKey, id, dialedAt)
-            val extras = if (tracked) CareerSyncInCallService.prepare(id, uri, dialedAt, deviceKey, idToken, lead)
+            val extras = if (tracked) CareerSyncInCallService.prepare(id, uri, dialedAt, deviceKey, idToken,
+                    details?.let { CareerSyncInCallService.Lead(leadCard(it), it.optJSONObject("script")) })
                 else Bundle()
             val result = runCatching { telecom.placeCall(Uri.parse(uri), extras) }
             if (result.isFailure) {
@@ -960,6 +974,7 @@ class DialerActivity : Activity() {
                     storeOutcome(payload.put("date", date).put("time", time), text)
                 }
                 outcome == "Interview Scheduled" -> bookInterview(payload, text, back)
+                outcome == "Interested" -> offerJobDetails(payload, text, back)
                 outcome == "Do Not Call" -> AlertDialog.Builder(this)
                     .setTitle("Mark Do not call?")
                     .setMessage("Nobody on the team will be able to call this candidate again.")
@@ -1062,7 +1077,20 @@ class DialerActivity : Activity() {
     // The server records the call as Interested and books the interview together.
     private fun bookInterview(payload: JSONObject, note: String, back: () -> Unit) {
         fun chooseTime() = pickDateTime("Interview", back) { date, time ->
-            storeOutcome(payload.put("interview_at", "${date}T$time"), note)
+            payload.put("interview_at", "${date}T$time")
+            AlertDialog.Builder(this).setTitle("Send interview details on WhatsApp?")
+                .setMessage("${payload.text("role_title")} · ${payload.text("company")}\n$date, $time IST\n\n" +
+                    "WhatsApp opens with the message ready. You press Send.")
+                .setPositiveButton("Save + WhatsApp") { _, _ ->
+                    val message = JSONObject().put("kind", "interview")
+                    for (key in listOf("requirement_id", "company", "role_title", "interview_at"))
+                        if (payload.has(key)) message.put(key, payload.getString(key))
+                    sendWhatsApp(payload.getString("command_id"), "good_call", message) { storeOutcome(payload, note) }
+                }
+                .setNeutralButton("Save only") { _, _ -> storeOutcome(payload, note) }
+                .setNegativeButton("Go back") { _, _ -> back() }
+                .setOnCancelListener { back() }
+                .show()
         }
         fun chooseRole(company: String) {
             val role = EditText(this).apply {
@@ -1093,10 +1121,7 @@ class DialerActivity : Activity() {
                 .show()
         }
         fun chooseOpening(openings: List<JSONObject>) {
-            val labels = openings.map { opening ->
-                listOf(opening.text("company"), opening.text("role_title"), opening.text("city"))
-                    .filter { it.isNotEmpty() }.joinToString(" · ")
-            } + "Other company or role"
+            val labels = openings.map(::openingLabel) + "Other company or role"
             AlertDialog.Builder(this).setTitle("Interview for which opening?")
                 .setItems(labels.toTypedArray()) { _, choice ->
                     val opening = openings.getOrNull(choice)
@@ -1110,17 +1135,37 @@ class DialerActivity : Activity() {
                 .setOnCancelListener { back() }
                 .show()
         }
-        whenFree {
-            execute({
-                // Without the openings list the recruiter can still enter a company and role.
-                runCatching { authed(JSONObject().put("operation", "phase2_requirements").put("input", JSONObject())) }
-                    .getOrNull()?.optJSONArray("rows")
-            }, { rows ->
-                val openings = (0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }
-                    .filter { it.optString("status") == "Open" }
-                if (openings.isEmpty()) chooseCompany() else chooseOpening(openings)
-            })
-        }
+        withOpenings { openings -> if (openings.isEmpty()) chooseCompany() else chooseOpening(openings) }
+    }
+
+    // Interested: offer the job details on WhatsApp. The server writes the message from the chosen opening.
+    private fun offerJobDetails(payload: JSONObject, note: String, back: () -> Unit) = withOpenings { openings ->
+        val labels = listOf("Save without WhatsApp") + openings.map { "WhatsApp: " + openingLabel(it) } + "WhatsApp: general message"
+        AlertDialog.Builder(this).setTitle("Interested · send job details?")
+            .setItems(labels.toTypedArray()) { _, choice ->
+                if (choice == 0) storeOutcome(payload, note) else {
+                    val message = JSONObject().put("kind", "job")
+                    openings.getOrNull(choice - 1)?.let { message.put("requirement_id", it.getString("id")) }
+                    sendWhatsApp(payload.getString("command_id"), "good_call", message) { storeOutcome(payload, note) }
+                }
+            }
+            .setNegativeButton("Go back") { _, _ -> back() }
+            .setOnCancelListener { back() }
+            .show()
+    }
+
+    private fun openingLabel(opening: JSONObject) =
+        listOf(opening.text("company"), opening.text("role_title"), opening.text("city")).filter { it.isNotEmpty() }.joinToString(" · ")
+
+    /** The open requirements; empty when the CRM can't be reached, so the recruiter can still continue. */
+    private fun withOpenings(then: (List<JSONObject>) -> Unit) = whenFree {
+        execute({
+            runCatching { authed(JSONObject().put("operation", "phase2_requirements").put("input", JSONObject())) }
+                .getOrNull()?.optJSONArray("rows")
+        }, { rows ->
+            then((0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }
+                .filter { it.optString("status") == "Open" })
+        })
     }
 
     private fun storeOutcome(payload: JSONObject, notes: String) {
@@ -1136,10 +1181,12 @@ class DialerActivity : Activity() {
     // One-tap "Sorry I missed you": the server queues the approved "Missed call follow-up"
     // template for this call's candidate (only while the call's reservation is open, so it runs
     // before the outcome is saved). WhatsApp then opens with the draft for the recruiter to send.
-    private fun sendFollowUp(payload: JSONObject, then: () -> Unit) {
-        val command = payload.getString("command_id")
+    private fun sendFollowUp(payload: JSONObject, then: () -> Unit) =
+        sendWhatsApp(payload.getString("command_id"), "followup_message", JSONObject().put("template_id", "missed-call"), then)
+
+    private fun sendWhatsApp(command: String, operation: String, message: JSONObject, then: () -> Unit) {
         whenFree { execute({
-            val queued = crm("followup_message", command, JSONObject().put("template_id", "missed-call"))
+            val queued = crm(operation, command, message)
             if (queued.optString("state") == "queued") crm("open_message", queued.getString("id")) else null
         }, { target ->
             if (target == null) status.text = "WhatsApp follow-up isn't available for this candidate."
@@ -1382,7 +1429,11 @@ class DialerActivity : Activity() {
                     powerStatus.text = "Save the last call's outcome to continue."
                     outcomeRequest?.let { powerPromptedFor = it.optString("id"); editOutcome(it) }
                 }
-                "empty" -> stopPower("No more leads in your queue.$skippedNote")
+                "empty" -> {
+                    val later = reply.optInt("later")
+                    stopPower("No more leads in your queue right now.$skippedNote" + if (later > 0)
+                        "\n$later lead(s) that did not answer will be tried again at a different time today." else "")
+                }
                 else -> powerStatus.text = "Passed over $skipped leads that can't be called from this phone right now. " +
                     "Tap Call next lead now to keep going."
             }
@@ -1398,7 +1449,7 @@ class DialerActivity : Activity() {
             if (!powerMode || powerPaused || powerLead !== lead) return@whenFree
             powerLead = null
             powerStatus.text = "Calling ${lead.optString("candidate_code")} · ${lead.optString("candidate_name")}"
-            dialSelectedRequest(lead.getString("id"), leadCard(lead))
+            dialSelectedRequest(lead.getString("id"), lead)
             renderRequestActions()
         }
     }

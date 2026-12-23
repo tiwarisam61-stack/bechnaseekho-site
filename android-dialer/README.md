@@ -43,6 +43,12 @@ When the recruiter saves **No answer** or **Busy**, the outcome form offers **Sa
 - **Skip and Pause.** **Skip this lead today** uses the queue's existing skip. **Pause** hands the waiting lead back (`phase3_android_skip` with `action: "release"`) and sets the recruiter's break (`phase2_set_availability`), which the live team status shows. **Resume dialing** sets it back to Available.
 - **Long calls.** While the phone reports a call, its reservation is extended, so the outcome of a call longer than ten minutes can still be saved.
 
+## Callback alerts, calling script and WhatsApp after a good call (0.27+)
+
+- **Callback alerts.** While the app is open it reads the recruiter's callbacks for the next 36 hours (`phase3_android_callbacks`) at most once a minute and sets an alarm five minutes before each. The alert also appears when the app is closed or the phone was restarted. A callback booked or moved from the desktop is picked up the next time the app is open. Signing out or unpairing removes all alerts.
+- **Calling script.** `phase3_android_next` (and `phase3_android_script` for desktop requests) returns a `script`: opening line, questions, up to eight open requirements (the candidate's city first) and a closing line. The call screen shows it below the call buttons. This needs the default Phone role. The wording is in `crm.dialer_script`, so it can change without a new APK.
+- **WhatsApp after a good call.** **Interested** offers the job details and **Interview scheduled** the interview details. The server writes the text (`phase3_android_good_call`) from the opening or the booking, and the same checks as the missed-call follow-up apply. The recruiter presses Send.
+
 ## My day (0.24+)
 
 A card on the paired screen shows today's calls made, connected calls, talk time and callbacks (done, and still due today) against daily targets. It refreshes at most once a minute and right after an outcome syncs. The numbers come from `phase2_my_day`. That combines the existing `phase2_today_calling` counts with SIM talk time from call telemetry and today's callbacks. Targets default to 80 calls, 25 connected and 60 minutes of talk time. Management can change the default or set one recruiter's targets with `phase2_calling_targets_set` (`{recruiter?, dials, connected, talk_minutes}` or `{recruiter, clear: "true"}`). `phase2_calling_targets` lists them.

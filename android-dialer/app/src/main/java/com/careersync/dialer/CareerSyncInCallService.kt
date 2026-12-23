@@ -238,8 +238,11 @@ internal class CareerSyncInCallService : InCallService() {
 
     private data class PendingDial(
         val id: String, val uri: String, val dialedAt: Instant, val device: String, val token: String,
-        val lead: String?, val reference: String = UUID.randomUUID().toString(), val preparedAt: Long = SystemClock.elapsedRealtime(),
+        val lead: Lead?, val reference: String = UUID.randomUUID().toString(), val preparedAt: Long = SystemClock.elapsedRealtime(),
     )
+
+    /** What the call screen shows about the candidate: details, and the calling script from the CRM. */
+    class Lead(val details: String, val script: JSONObject?)
 
     /** The last CRM call that ended on this phone, and whether it was dialed but never picked up. */
     data class Ended(val id: String, val unanswered: Boolean)
@@ -267,12 +270,12 @@ internal class CareerSyncInCallService : InCallService() {
             private set
         val callsForUi = mutableListOf<Call>()
         val callerInfo = mutableMapOf<Call, CallerId.Info>()
-        val leadInfo = mutableMapOf<Call, String>()
+        val leadInfo = mutableMapOf<Call, Lead>()
         var lastEnded: Ended? = null
             private set
         var onUiChange: (() -> Unit)? = null
 
-        fun prepare(id: String, uri: String, dialedAt: Instant, device: String, token: String, lead: String? = null): Bundle {
+        fun prepare(id: String, uri: String, dialedAt: Instant, device: String, token: String, lead: Lead? = null): Bundle {
             val request = PendingDial(id, uri, dialedAt, device, token, lead)
             pending = request
             Handler(Looper.getMainLooper()).postDelayed({ if (pending === request) pending = null }, 30000)

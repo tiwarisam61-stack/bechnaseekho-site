@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.telecom.Call
@@ -19,6 +20,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
 
 class PhoneActivity : Activity() {
     private lateinit var root: LinearLayout
@@ -26,6 +28,8 @@ class PhoneActivity : Activity() {
     private var wasInCall = false
     private var muted = false
     private var speaker = false
+    private var scriptCall: Call? = null
+    private var chosenJob = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,9 +124,10 @@ class PhoneActivity : Activity() {
                 setPadding(dp(14), dp(10), dp(14), dp(10))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
         }
-        CareerSyncInCallService.leadInfo[call]?.let { details ->
+        val lead = CareerSyncInCallService.leadInfo[call]
+        lead?.let {
             root.addView(TextView(this).apply {
-                text = details
+                text = it.details
                 textSize = 17f
                 setTextColor(0xff0b5d33.toInt())
                 setBackgroundColor(0xffe3f5ea.toInt())
@@ -158,10 +163,45 @@ class PhoneActivity : Activity() {
                 if (call.state == Call.STATE_HOLDING) call.unhold() else call.hold()
             }
         }
+        lead?.script?.let { showScript(call, it) }
         if (call.state == Call.STATE_ACTIVE) keypad { digit ->
             call.playDtmfTone(digit)
             root.postDelayed({ call.stopDtmfTone() }, 150)
         }
+    }
+
+    // What to say, and the open jobs. Tap a job to see its salary, city and notes.
+    private fun showScript(call: Call, script: JSONObject) {
+        if (scriptCall !== call) { scriptCall = call; chosenJob = 0 }
+        fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key).trim()
+        fun line(value: String, size: Float = 16f, bold: Boolean = false) = root.addView(TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(0xff10264b.toInt())
+            if (bold) setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(4), 0, dp(4))
+        }, LinearLayout.LayoutParams(-1, -2))
+        line("What to say", 18f, true)
+        line(script.text("opening"))
+        val questions = script.optJSONArray("questions")
+        for (index in 0 until (questions?.length() ?: 0)) line("• " + questions?.optString(index))
+        val list = script.optJSONArray("jobs")
+        val jobs = (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }
+        if (jobs.isNotEmpty()) line("Open jobs", 18f, true)
+        jobs.forEachIndexed { index, job ->
+            if (index == chosenJob) root.addView(TextView(this).apply {
+                text = listOfNotNull("${job.text("role_title")} · ${job.text("company")}",
+                    job.text("salary").takeIf { it.isNotEmpty() }?.let { "Salary: $it" },
+                    job.text("city").takeIf { it.isNotEmpty() }?.let { "City: $it" },
+                    job.text("notes").takeIf { it.isNotEmpty() }).joinToString("\n")
+                textSize = 17f
+                setTextColor(0xff10264b.toInt())
+                setBackgroundColor(0xffeef4ff.toInt())
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }, LinearLayout.LayoutParams(-1, -2))
+            else addButton("${job.text("role_title")} · ${job.text("company")}") { chosenJob = index; render() }
+        }
+        line(script.text("closing"))
     }
 
     private fun keypad(action: (Char) -> Unit) {
