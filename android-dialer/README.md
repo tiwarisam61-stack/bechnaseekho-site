@@ -55,6 +55,10 @@ When the recruiter saves **No answer** or **Busy**, the outcome form offers **Sa
 - **Ask for resume on WhatsApp.** A button on the outcome screen opens the approved `resume-request` template. The outcome screen comes back afterwards, because the call still needs an outcome.
 - **Interview answers.** When the candidate has a coming interview, the outcome screen starts with **Interview confirmed**, **Wants another time** and **Not coming**. The CRM's interview lists show the answer. A new time moves the interview and clears the answer. **Not coming** stops further reminder calls for that interview.
 
+## Calling script languages (0.29+)
+
+The script on the call screen has a button for each language the CRM sends: English, हिन्दी and Hinglish. The phone remembers the last choice. The wording is in `crm.dialer_script_languages`, so it can change without a new APK.
+
 ## My day (0.24+)
 
 A card on the paired screen shows today's calls made, connected calls, talk time and callbacks (done, and still due today) against daily targets. It refreshes at most once a minute and right after an outcome syncs. The numbers come from `phase2_my_day`. That combines the existing `phase2_today_calling` counts with SIM talk time from call telemetry and today's callbacks. Targets default to 80 calls, 25 connected and 60 minutes of talk time. Management can change the default or set one recruiter's targets with `phase2_calling_targets_set` (`{recruiter?, dials, connected, talk_minutes}` or `{recruiter, clear: "true"}`). `phase2_calling_targets` lists them.

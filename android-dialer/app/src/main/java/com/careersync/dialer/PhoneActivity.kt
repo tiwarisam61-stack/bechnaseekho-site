@@ -202,11 +202,27 @@ class PhoneActivity : Activity() {
             setPadding(0, dp(4), 0, dp(4))
         }, LinearLayout.LayoutParams(-1, -2))
         line("What to say", 18f, true)
-        line(script.text("opening"))
-        val questions = script.optJSONArray("questions")
+        // One button per language the CRM sends; the choice is remembered for the next calls.
+        val list = script.optJSONArray("languages")
+        val languages = (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }
+        val chosen = getPreferences(MODE_PRIVATE).getString(SCRIPT_LANGUAGE, null)
+        val words = languages.firstOrNull { it.text("label") == chosen } ?: languages.firstOrNull() ?: script
+        if (languages.size > 1) root.addView(LinearLayout(this).apply {
+            for (language in languages) addView(Button(this@PhoneActivity).apply {
+                text = language.text("label")
+                isAllCaps = false
+                isEnabled = language !== words
+                setOnClickListener {
+                    getPreferences(MODE_PRIVATE).edit().putString(SCRIPT_LANGUAGE, language.text("label")).apply()
+                    render()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2))
+        line(words.text("opening"))
+        val questions = words.optJSONArray("questions")
         for (index in 0 until (questions?.length() ?: 0)) line("• " + questions?.optString(index))
-        val list = script.optJSONArray("jobs")
-        val jobs = (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }
+        val openings = script.optJSONArray("jobs")
+        val jobs = (0 until (openings?.length() ?: 0)).mapNotNull { openings?.optJSONObject(it) }
         if (jobs.isNotEmpty()) line("Open jobs", 18f, true)
         jobs.forEachIndexed { index, job ->
             if (index == chosenJob) root.addView(TextView(this).apply {
@@ -221,7 +237,7 @@ class PhoneActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2))
             else addButton("${job.text("role_title")} · ${job.text("company")}") { chosenJob = index; render() }
         }
-        line(script.text("closing"))
+        line(words.text("closing"))
     }
 
     private fun keypad(action: (Char) -> Unit) {
@@ -241,4 +257,8 @@ class PhoneActivity : Activity() {
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val SCRIPT_LANGUAGE = "script-language"
+    }
 }

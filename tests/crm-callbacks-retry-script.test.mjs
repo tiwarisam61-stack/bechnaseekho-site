@@ -29,6 +29,7 @@ test("due callbacks come first, unanswered leads wait for another time, and the 
       end; $$;
     `);
     await db.exec(await migration("20261224008700_local_callbacks_retry_script_whatsapp.sql"));
+    await db.exec(await migration("20261225008900_local_call_script_languages.sql"));
     await db.query("insert into crm.dialer_devices(recruiter,device_key) values('recruiter',$1)", [DEVICE]);
     const call = (op, input = {}, actor = "recruiter") => operation(db, actor, op, { device_key: DEVICE, ...input });
 
@@ -89,6 +90,12 @@ test("due callbacks come first, unanswered leads wait for another time, and the 
     assert.deepEqual(shown.script.jobs.map((item) => item.company), ["Synthetic Co", "Newer Co"]);
     assert.match(shown.script.opening, /^Hello Callback, this is .+ from the CareerSync recruitment team/);
     assert.equal((await call("phase3_android_next")).script.jobs.length, 2);
+    const [english, hindi, hinglish] = shown.script.languages;
+    assert.deepEqual([english.label, hindi.label, hinglish.label], ["English", "हिन्दी", "Hinglish"]);
+    assert.equal(english.opening, shown.script.opening, "older dialers keep the English script");
+    assert.match(hindi.opening, /^नमस्ते Callback जी, मैं Paras, CareerSync/);
+    assert.match(hinglish.opening, /^Namaste Callback ji, main Paras, CareerSync/);
+    for (const language of shown.script.languages) assert.ok(language.questions.length === 3 && language.closing);
     await assert.rejects(call("phase3_android_script", { command_id: QUEUE }), { code: "42501" });
 
     // WhatsApp texts are written by the server.
