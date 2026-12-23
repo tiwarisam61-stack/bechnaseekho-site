@@ -31,6 +31,7 @@ import { callStatusFilters, callStatusLabel, LeadStatusBadge, LeadStatusCounts, 
 import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
+import { ProblemReports } from "@/components/crm/problem-reports";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
 import { downloadCsv, RecruiterScorecard, SourcePerformance, UntouchedLeads } from "@/components/crm/management-insights";
 import { Button } from "@/components/ui/button";
@@ -408,7 +409,10 @@ function CrmEmployeeWorkspace({
   else if (callingPilot && lead(person) && path === "/crm/real-time")
     content = <RealTimePanel request={request} />;
   else if (callingPilot && lead(person) && path === "/crm/dialer-report")
-    content = <DialerReport request={request} canApproveApp={hostedStaging && person.role === "management"} />;
+    content = <>
+      {person.role === "management" && <ProblemReports request={request} />}
+      <DialerReport request={request} canApproveApp={hostedStaging && person.role === "management"} />
+    </>;
   else if (callingPilot && lead(person) && path === "/crm/untouched-leads")
     content = <UntouchedLeads request={request} management={person.role === "management"} />;
   else if (callingPilot && lead(person) && path === "/crm/scorecard")

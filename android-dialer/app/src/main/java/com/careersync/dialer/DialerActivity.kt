@@ -104,6 +104,9 @@ class DialerActivity : Activity() {
     private var refusedOutcomeFor: String? = null
     private lateinit var myDay: TextView
     private lateinit var records: Button
+    private lateinit var todayList: Button
+    private lateinit var updateNotice: Button
+    private var updateCheckedAt = 0L
     @Volatile private var myDayAt = 0L
     @Volatile private var callbacksAt = 0L
     private data class FirebaseSession(val idToken: String, val refreshToken: String?, val lifetimeSeconds: Long)
@@ -518,6 +521,23 @@ class DialerActivity : Activity() {
             text = "My records"
             setOnClickListener { chooseRecordsPeriod() }
         }
+        todayList = Button(this).apply {
+            text = "Today's callbacks and interviews"
+            setOnClickListener { openTodayList() }
+        }
+        updateNotice = Button(this).apply {
+            isAllCaps = false
+            visibility = View.GONE
+        }
+        val reportProblem = Button(this).apply {
+            text = "Report a problem"
+            setOnClickListener { reportProblem() }
+        }
+        val version = TextView(this).apply {
+            gravity = Gravity.CENTER
+            text = "Version ${BuildConfig.VERSION_NAME}"
+            setTextColor(0xff355277.toInt())
+        }
         deviceHealth = TextView(this).apply {
             gravity = Gravity.CENTER
             setTextColor(0xff355277.toInt())
@@ -536,6 +556,7 @@ class DialerActivity : Activity() {
             open to 0xff1559ce.toInt(), reject to 0xffa02838.toInt(),
             powerButton to 0xff0b7a3e.toInt(), powerNext to 0xff0b7a3e.toInt(),
             powerSkip to 0xff8a5a00.toInt(), powerPause to 0xff355277.toInt(), records to 0xff2455cf.toInt(),
+            todayList to 0xff2455cf.toInt(), updateNotice to 0xff8a5a00.toInt(),
             messageAction to 0xff08735a.toInt(), followUpAction to 0xff6945b5.toInt()
         )) {
             button.backgroundTintList = ColorStateList.valueOf(color)
@@ -546,6 +567,7 @@ class DialerActivity : Activity() {
         pairing.addView(account, 0)
         pairing.addView(connection, 1)
         pairing.addView(pair)
+        fields.addView(updateNotice)
         fields.addView(login)
         fields.addView(pairing)
         fields.addView(status)
@@ -563,6 +585,7 @@ class DialerActivity : Activity() {
         pairing.addView(deviceHealth)
         pairing.addView(myDay)
         pairing.addView(records)
+        pairing.addView(todayList)
         pairing.addView(powerButton)
         pairing.addView(powerCard)
         pairing.addView(powerStatus)
@@ -577,7 +600,9 @@ class DialerActivity : Activity() {
         pairing.addView(testConnection)
         pairing.addView(enablePush)
         pairing.addView(pushStatus)
+        pairing.addView(reportProblem)
         pairing.addView(switchAccount)
+        fields.addView(version)
         if (Build.VERSION.SDK_INT >= 29) {
             pairing.addView(phoneModeState)
             pairing.addView(phoneMode)
@@ -681,6 +706,7 @@ class DialerActivity : Activity() {
         foreground = true
         handler.post(poll)
         refreshPushToken()
+        checkForUpdate()
         if (powerMode && powerResumeOnOpen) {
             powerResumeOnOpen = false
             nextPowerCall()
@@ -1307,6 +1333,137 @@ class DialerActivity : Activity() {
         else -> "$seconds s"
     }
 
+    // Today's callbacks and interviews (phase2_recruiter_today), each with a Call button.
+    private fun openTodayList() = whenFree {
+        execute({ authed(JSONObject().put("operation", "phase2_recruiter_today").put("input", JSONObject())) }, { day ->
+            fun rows(key: String, time: String) = day.optJSONArray(key).let { list ->
+                (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }.mapNotNull { row ->
+                    runCatching { java.time.OffsetDateTime.parse(row.getString(time)).toInstant() }.getOrNull()?.let { it to row }
+                }
+            }
+            val entries = (rows("callbacks", "scheduled_at").map { (at, row) ->
+                Triple(at, "Callback" + if (at.isBefore(Instant.now())) " · due" else "", row)
+            } + rows("interviews", "interview_at").map { (at, row) ->
+                Triple(at, listOf("Interview", row.text("company"), row.text("confirmation")).filter { it.isNotEmpty() }.joinToString(" · "), row)
+            }).sortedBy { it.first }
+            val pad = (12 * resources.displayMetrics.density).toInt()
+            var dialog: AlertDialog? = null
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(pad * 2, pad, pad * 2, 0)
+            }
+            if (entries.isEmpty()) content.addView(TextView(this).apply { text = "No callbacks or interviews today." })
+            for ((at, what, row) in entries) content.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@DialerActivity).apply {
+                    text = "${syncClock.format(at)} · $what\n${row.text("candidate_name")} · ${row.text("candidate_code")}"
+                    textSize = 16f
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(Button(this@DialerActivity).apply {
+                    text = "Call"
+                    contentDescription = "Call ${row.text("candidate_name")}"
+                    setOnClickListener {
+                        if (dialog?.isShowing != true) return@setOnClickListener
+                        dialog?.dismiss()
+                        callChosenLead(row.getString("candidate_id"))
+                    }
+                })
+            }, LinearLayout.LayoutParams(-1, -2))
+            dialog = AlertDialog.Builder(this).setTitle("Today")
+                .setView(ScrollView(this).apply { addView(content) })
+                .setNegativeButton("Close", null).show()
+        })
+    }
+
+    private fun callChosenLead(candidate: String) = whenFree {
+        val preferences = getPreferences(MODE_PRIVATE)
+        if (callObserver != null || preferences.contains("sim:$pairingPreference") || preferences.contains("outcome:$pairingPreference")) {
+            showNote("The last call is still syncing. Try again in a few seconds.")
+            return@whenFree
+        }
+        execute({ crm("call_lead", extra = JSONObject().put("candidate_id", candidate)) }, { reply ->
+            when (reply.optString("state")) {
+                "queued" -> {
+                    commandId = reply.getString("id")
+                    dialSelectedRequest(reply.getString("id"), reply)
+                    renderRequestActions()
+                }
+                "call_waiting" -> showNote("Another call request is waiting. Dial or reject it first.")
+                "call_in_progress" -> showNote("Finish the current call first.")
+                "outcome_needed" -> {
+                    showNote("Save the last call's outcome first.")
+                    outcomeRequest?.let { request -> whenFree { editOutcome(request) } }
+                }
+                else -> showNote(when (reply.optString("reason")) {
+                    "called_recently" -> "This candidate was called less than 30 minutes ago."
+                    "limit_reached" -> "This candidate has reached the call limit."
+                    else -> "This candidate can't be called right now."
+                })
+            }
+        }, onFailure = { error -> showNote((error as? DialerError)?.message ?: "Could not start the call. Try again.") })
+    }
+
+    private fun showNote(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    // A short note to Management, with the app version and phone model.
+    private fun reportProblem(draft: String = "") {
+        val input = EditText(this).apply {
+            hint = "What went wrong?"
+            setText(draft)
+            minLines = 3
+            filters = arrayOf(InputFilter.LengthFilter(500))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        val phone = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}".take(120)
+        AlertDialog.Builder(this).setTitle("Report a problem")
+            .setMessage("Sent to Management with your app version (${BuildConfig.VERSION_NAME}) and phone model ($phone).")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send") { _, _ ->
+                val message = input.text.toString().trim()
+                if (message.length < 5) {
+                    showNote("Write a few words about the problem.")
+                    reportProblem(message)
+                    return@setPositiveButton
+                }
+                val isDefault = getSystemService(TelecomManager::class.java)?.defaultDialerPackage == packageName
+                whenFree {
+                    execute({
+                        authed(JSONObject().put("operation", "phase3_android_report_problem").put("input", JSONObject()
+                            .put("message", message).put("app_version", BuildConfig.VERSION_NAME)
+                            .put("phone_model", phone).put("default_phone_app", isDefault)))
+                    }, { reply ->
+                        showNote(if (reply.optString("state") == "sent") "Problem sent to Management."
+                            else "You have sent many reports today. Please tell your manager directly.")
+                    }, onFailure = {
+                        showNote("Could not send the problem. Check your internet and try again.")
+                        reportProblem(message)
+                    })
+                }
+            }.show()
+    }
+
+    // At most once an hour, when the app comes to the front.
+    private fun checkForUpdate() {
+        if (!BuildConfig.CRM_ENDPOINT.startsWith("https:") || System.currentTimeMillis() - updateCheckedAt < 3_600_000L) return
+        updateCheckedAt = System.currentTimeMillis()
+        worker.execute {
+            val result = runCatching { AppUpdate.check() }
+            handler.post {
+                if (isDestroyed) return@post
+                result.onFailure { updateCheckedAt = 0L }.onSuccess { update ->
+                    updateNotice.visibility = if (update == null) View.GONE else View.VISIBLE
+                    if (update == null) return@onSuccess
+                    updateNotice.text = "Version ${update.name} is ready. Tap to download, then open the file and tap Install."
+                    updateNotice.setOnClickListener {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, update.download)) }
+                            .onFailure { showNote("No browser found to download the update.") }
+                    }
+                }
+            }
+        }
+    }
+
     private fun renderMyDay(day: JSONObject) {
         fun line(label: String, done: Long, target: Long, unit: String = ""): String {
             if (target <= 0) return "$label  $done$unit"
@@ -1347,6 +1504,9 @@ class DialerActivity : Activity() {
         powerNext.visibility = if (dialing && !powerPaused) View.VISIBLE else View.GONE
         powerNext.isEnabled = preview || (!busy && !pending && callObserver == null)
         powerSkip.visibility = if (dialing && preview) View.VISIBLE else View.GONE
+        // Power dialing picks the leads itself, so a chosen lead can be called when it is stopped or paused.
+        todayList.visibility = if (powerButton.visibility == View.VISIBLE && (!powerMode || powerPaused)) View.VISIBLE else View.GONE
+        todayList.isEnabled = !busy
         powerPause.text = if (powerPaused) "Resume dialing" else "Pause (tea, lunch…)"
         powerPause.visibility = if (dialing) View.VISIBLE else View.GONE
         powerCard.visibility = if (dialing && powerCard.text.isNotEmpty()) View.VISIBLE else View.GONE

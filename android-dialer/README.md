@@ -59,6 +59,16 @@ When the recruiter saves **No answer** or **Busy**, the outcome form offers **Sa
 
 The script on the call screen has a button for each language the CRM sends: English, हिन्दी and Hinglish. The phone remembers the last choice. The wording is in `crm.dialer_script_languages`, so it can change without a new APK.
 
+## Today's list, problem reports and update notice (0.30+)
+
+- **Today's callbacks and interviews.** The list comes from `phase2_recruiter_today`. **Call** asks for that one lead (`phase3_android_call_lead`), with the same checks, script and details as power dialing. The button is hidden while power dialing is running.
+- **Report a problem.** Sends a note with the app version, phone model and whether CareerSync is the default Phone app. Management sees it on the CRM's Dialer report page. A phone that is signed in but not paired can report too.
+- **Update notice.** The app reads `/dialer/version.json` from the CRM address at most once an hour and offers a newer version. To publish one, put both files in the web package's `public/dialer` folder and deploy:
+  - `CareerSync-Dialer-<version>.apk`, signed with the same key as before (Android refuses any other)
+  - `version.json`: `{"versionCode": 30, "versionName": "0.30", "file": "CareerSync-Dialer-0.30.apk"}`
+
+  Later web packages must keep this folder. The files are public, so never put anything secret in the app.
+
 ## My day (0.24+)
 
 A card on the paired screen shows today's calls made, connected calls, talk time and callbacks (done, and still due today) against daily targets. It refreshes at most once a minute and right after an outcome syncs. The numbers come from `phase2_my_day`. That combines the existing `phase2_today_calling` counts with SIM talk time from call telemetry and today's callbacks. Targets default to 80 calls, 25 connected and 60 minutes of talk time. Management can change the default or set one recruiter's targets with `phase2_calling_targets_set` (`{recruiter?, dials, connected, talk_minutes}` or `{recruiter, clear: "true"}`). `phase2_calling_targets` lists them.
