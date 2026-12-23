@@ -163,11 +163,31 @@ class PhoneActivity : Activity() {
                 if (call.state == Call.STATE_HOLDING) call.unhold() else call.hold()
             }
         }
-        lead?.script?.let { showScript(call, it) }
+        lead?.let {
+            showQuickDetails(it.quick)
+            it.script?.let { script -> showScript(call, script) }
+        }
         if (call.state == Call.STATE_ACTIVE) keypad { digit ->
             call.playDtmfTone(digit)
             root.postDelayed({ call.stopDtmfTone() }, 150)
         }
+    }
+
+    private fun showQuickDetails(details: QuickDetails.Details) {
+        root.addView(TextView(this).apply {
+            text = "Candidate details"
+            textSize = 18f
+            setTextColor(0xff10264b.toInt())
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(8), 0, 0)
+        }, LinearLayout.LayoutParams(-1, -2))
+        for (fields in QuickDetails.FIELDS.chunked(2)) root.addView(LinearLayout(this).apply {
+            for ((key, _) in fields) addView(Button(this@PhoneActivity).apply {
+                text = QuickDetails.label(details, key)
+                isAllCaps = false
+                setOnClickListener { QuickDetails.choose(this@PhoneActivity, details, key, ::render) }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     // What to say, and the open jobs. Tap a job to see its salary, city and notes.

@@ -784,7 +784,8 @@ class DialerActivity : Activity() {
             }
             if (!tracked) observeCall(reportKey, id, dialedAt)
             val extras = if (tracked) CareerSyncInCallService.prepare(id, uri, dialedAt, deviceKey, idToken,
-                    details?.let { CareerSyncInCallService.Lead(leadCard(it), it.optJSONObject("script")) })
+                    details?.let { CareerSyncInCallService.Lead(leadCard(it), it.optJSONObject("script"),
+                        QuickDetails.forCall(id, deviceKey, idToken, it.optJSONObject("lead"))) })
                 else Bundle()
             val result = runCatching { telecom.placeCall(Uri.parse(uri), extras) }
             if (result.isFailure) {
@@ -970,6 +971,9 @@ class DialerActivity : Activity() {
             val text = notes.text.toString()
             val back = { whenFree { editOutcome(request, text) } }
             when {
+                outcome == "Interview Rescheduled" -> moveInterview(payload, request.getJSONObject("interview"), text, back)
+                outcome == "Interview Confirmed" || outcome == "Interview Not Coming" ->
+                    storeOutcome(payload.put("interview_id", request.getJSONObject("interview").getString("id")), text)
                 outcome == "Callback Requested" -> pickDateTime("Callback", back) { date, time ->
                     storeOutcome(payload.put("date", date).put("time", time), text)
                 }
@@ -987,7 +991,17 @@ class DialerActivity : Activity() {
                 else -> storeOutcome(payload, text)
             }
         }
-        for (options in OUTCOMES.chunked(2)) {
+        fun heading(value: String) = form.addView(TextView(this).apply {
+            text = value
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, pad, 0, pad / 3)
+        })
+        val interview = request.optJSONObject("interview")
+        if (interview != null) heading("Interview ${interviewTime(interview)}\n${interview.text("role_title")} · ${interview.text("company")}")
+        val outcomes = if (interview == null) OUTCOMES.chunked(2)
+            else INTERVIEW_ANSWERS.chunked(1) + OUTCOMES.filter { it.second != "Interview Scheduled" }.chunked(2)
+        for (options in outcomes) {
             form.addView(LinearLayout(this).apply {
                 for ((label, outcome, color) in options) addView(Button(this@DialerActivity).apply {
                     text = label
@@ -1005,6 +1019,28 @@ class DialerActivity : Activity() {
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
             }, LinearLayout.LayoutParams(-1, -2))
         }
+        form.addView(Button(this).apply {
+            text = "Ask for resume on WhatsApp"
+            isAllCaps = false
+            setOnClickListener {
+                if (outcomeDialog?.isShowing != true) return@setOnClickListener
+                outcomeDialog?.dismiss()
+                val text = notes.text.toString()
+                // The outcome is still to be saved, so this screen comes back after WhatsApp opens.
+                sendWhatsApp(commandId, "followup_message", JSONObject().put("template_id", "resume-request")) {
+                    whenFree { editOutcome(request, text) }
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
+        heading("Candidate details")
+        val quick = QuickDetails.forCall(commandId, deviceKey, idToken, request.optJSONObject("details"))
+        for (fields in QuickDetails.FIELDS.chunked(2)) form.addView(LinearLayout(this).apply {
+            for ((key, _) in fields) addView(Button(this@DialerActivity).apply {
+                text = QuickDetails.label(quick, key)
+                isAllCaps = false
+                setOnClickListener { QuickDetails.choose(this@DialerActivity, quick, key) { text = QuickDetails.label(quick, key) } }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        }, LinearLayout.LayoutParams(-1, -2))
         outcomeDialog = AlertDialog.Builder(this)
             .setTitle("Call outcome · ${request.optString("candidate_code")}")
             .setView(ScrollView(this).apply { addView(form) })
@@ -1076,22 +1112,7 @@ class DialerActivity : Activity() {
     // Interview Scheduled: pick an opening from the requirements board, or a company and role, then the time.
     // The server records the call as Interested and books the interview together.
     private fun bookInterview(payload: JSONObject, note: String, back: () -> Unit) {
-        fun chooseTime() = pickDateTime("Interview", back) { date, time ->
-            payload.put("interview_at", "${date}T$time")
-            AlertDialog.Builder(this).setTitle("Send interview details on WhatsApp?")
-                .setMessage("${payload.text("role_title")} · ${payload.text("company")}\n$date, $time IST\n\n" +
-                    "WhatsApp opens with the message ready. You press Send.")
-                .setPositiveButton("Save + WhatsApp") { _, _ ->
-                    val message = JSONObject().put("kind", "interview")
-                    for (key in listOf("requirement_id", "company", "role_title", "interview_at"))
-                        if (payload.has(key)) message.put(key, payload.getString(key))
-                    sendWhatsApp(payload.getString("command_id"), "good_call", message) { storeOutcome(payload, note) }
-                }
-                .setNeutralButton("Save only") { _, _ -> storeOutcome(payload, note) }
-                .setNegativeButton("Go back") { _, _ -> back() }
-                .setOnCancelListener { back() }
-                .show()
-        }
+        fun chooseTime() = chooseInterviewTime(payload, note, back)
         fun chooseRole(company: String) {
             val role = EditText(this).apply {
                 hint = "Role"
@@ -1137,6 +1158,34 @@ class DialerActivity : Activity() {
         }
         withOpenings { openings -> if (openings.isEmpty()) chooseCompany() else chooseOpening(openings) }
     }
+
+    // "Wants another time" on a reminder call: the same interview, moved to the time the candidate asks for.
+    private fun moveInterview(payload: JSONObject, interview: JSONObject, note: String, back: () -> Unit) =
+        chooseInterviewTime(payload.put("interview_id", interview.getString("id")).put("company", interview.text("company"))
+            .put("role_title", interview.text("role_title")), note, back)
+
+    private fun chooseInterviewTime(payload: JSONObject, note: String, back: () -> Unit) =
+        pickDateTime("Interview", back) { date, time ->
+            payload.put("interview_at", "${date}T$time")
+            AlertDialog.Builder(this).setTitle("Send interview details on WhatsApp?")
+                .setMessage("${payload.text("role_title")} · ${payload.text("company")}\n$date, $time IST\n\n" +
+                    "WhatsApp opens with the message ready. You press Send.")
+                .setPositiveButton("Save + WhatsApp") { _, _ ->
+                    val message = JSONObject().put("kind", "interview")
+                    for (key in listOf("requirement_id", "company", "role_title", "interview_at"))
+                        if (payload.has(key)) message.put(key, payload.getString(key))
+                    sendWhatsApp(payload.getString("command_id"), "good_call", message) { storeOutcome(payload, note) }
+                }
+                .setNeutralButton("Save only") { _, _ -> storeOutcome(payload, note) }
+                .setNegativeButton("Go back") { _, _ -> back() }
+                .setOnCancelListener { back() }
+                .show()
+        }
+
+    private fun interviewTime(interview: JSONObject) = runCatching {
+        DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH).withZone(india)
+            .format(java.time.OffsetDateTime.parse(interview.getString("interview_at")))
+    }.getOrDefault("")
 
     // Interested: offer the job details on WhatsApp. The server writes the message from the chosen opening.
     private fun offerJobDetails(payload: JSONObject, note: String, back: () -> Unit) = withOpenings { openings ->
@@ -1540,13 +1589,14 @@ class DialerActivity : Activity() {
         fun at(key: String) = runCatching { moment.format(java.time.OffsetDateTime.parse(lead.getString(key))) }.getOrDefault("")
         fun joined(vararg parts: String) = parts.filter { it.isNotEmpty() }.joinToString(" · ")
         val reason = when (lead.text("reason")) {
-            "interview" -> joined("Interview reminder", at("interview_at"), lead.text("interview_company"), lead.text("interview_role"))
+            "interview" -> joined("Interview reminder", at("interview_at"), lead.text("interview_company"), lead.text("interview_role"), lead.text("interview_response"))
             "callback" -> joined("Callback due", at("callback_at"))
             "new" -> "New lead"
             "interested" -> "Interested candidate"
             else -> "Trying again"
         }
-        val profile = listOf("City" to "city", "Experience" to "experience", "Qualification" to "qualification", "Company" to "current_company")
+        val profile = listOf("City" to "city", "Experience" to "experience", "Qualification" to "qualification", "Company" to "current_company",
+            "Current salary" to "current_salary", "Expected salary" to "expected_salary", "Notice period" to "notice_period")
             .mapNotNull { (label, key) -> lead.text(key).takeIf { it.isNotEmpty() }?.let { "$label: $it" } }
         val calls = lead.optInt("calls")
         return listOf("Why: $reason") + profile + listOfNotNull(
@@ -1775,6 +1825,12 @@ class DialerActivity : Activity() {
             Triple("No answer", "Not Answered", 0xff8a5a00), Triple("Busy", "Busy", 0xff8a5a00),
             Triple("Not interested", "Not Interested", 0xff5b6472), Triple("Not looking for job", "Not Looking for Job", 0xff5b6472),
             Triple("Wrong number", "Wrong Number", 0xff5b6472), Triple("Do not call", "Do Not Call", 0xffa02838),
+        )
+        // Shown first when the candidate has a coming interview.
+        private val INTERVIEW_ANSWERS = listOf(
+            Triple("Interview confirmed", "Interview Confirmed", 0xff0b7a3e),
+            Triple("Wants another time", "Interview Rescheduled", 0xff6945b5),
+            Triple("Not coming", "Interview Not Coming", 0xffa02838),
         )
         // Availability values the live team panel already shows.
         private val BREAKS = listOf("tea" to "Tea break", "lunch" to "Lunch break", "bio" to "Bio break",

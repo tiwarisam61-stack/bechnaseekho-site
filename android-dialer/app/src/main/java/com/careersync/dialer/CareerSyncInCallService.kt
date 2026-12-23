@@ -242,7 +242,7 @@ internal class CareerSyncInCallService : InCallService() {
     )
 
     /** What the call screen shows about the candidate: details, and the calling script from the CRM. */
-    class Lead(val details: String, val script: JSONObject?)
+    class Lead(val details: String, val script: JSONObject?, val quick: QuickDetails.Details)
 
     /** The last CRM call that ended on this phone, and whether it was dialed but never picked up. */
     data class Ended(val id: String, val unanswered: Boolean)
@@ -283,6 +283,19 @@ internal class CareerSyncInCallService : InCallService() {
                 putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, Bundle().apply {
                     putString(REFERENCE, request.reference)
                 })
+            }
+        }
+
+        /** Sends quick details now; if that fails, the dialer's next sync sends them again. */
+        fun sendDetails(context: Context, details: QuickDetails.Details) {
+            val payload = JSONObject().put("operation", "phase3_android_call_details")
+                .put("input", JSONObject().put("command_id", details.commandId).put("device_key", details.device)
+                    .put("details", details.changed)).toString()
+            val outbox = telemetryOutbox(context)
+            val key = "${details.device}:${details.commandId}:details"
+            synchronized(outboxLock) { outbox.edit().putString(key, payload).apply() }
+            sync.execute {
+                if (outbox.getString(key, null) == payload && post(payload, details.token)) ackTelemetry(outbox, key, payload)
             }
         }
 

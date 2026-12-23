@@ -804,7 +804,7 @@ function RealTimePanel({ request }: { request: Request }) {
 
 type TodayEntry = {
   id?: string; candidate_id: string; candidate_code: string; candidate_name: string;
-  scheduled_at?: string; interview_at?: string; company?: string; role_title?: string;
+  scheduled_at?: string; interview_at?: string; company?: string; role_title?: string; confirmation?: string | null;
 };
 type TodayPanel = { day: string; callbacks: TodayEntry[]; interviews: TodayEntry[]; outcomes_due: TodayEntry[] };
 const todayTime = new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: callbackTimeZone });
@@ -842,7 +842,8 @@ function RecruiterToday({ request }: { request: Request }) {
             {due && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">Due now</span>}</>;
         }, "bg-blue-50")}
         {section("Interviews today", data.interviews, "No interviews today.", (row) => <>
-          {row.interview_at && todayTime.format(new Date(row.interview_at))} IST · {row.company} · {row.role_title}</>, "bg-emerald-50")}
+          {row.interview_at && todayTime.format(new Date(row.interview_at))} IST · {row.company} · {row.role_title}
+          <div className="mt-1"><InterviewAnswer answer={row.confirmation} /></div></>, "bg-emerald-50")}
         {section("Awaiting interview outcome", data.outcomes_due, "All interview outcomes are recorded.", (row) => <>
           {row.interview_at && interviewTime.format(new Date(row.interview_at))} · {row.company}
           <span className="ml-1 text-xs text-amber-900">Open to record the outcome</span></>,
@@ -2449,13 +2450,39 @@ type InterviewRow = {
   outcome?: InterviewOutcome | null;
   outcome_note?: string | null;
   outcome_by?: string | null;
+  confirmation?: string | null;
 };
 type InterviewOutcome = "Selected" | "Rejected" | "No-show";
 const interviewOutcomes: InterviewOutcome[] = ["Selected", "Rejected", "No-show"];
 const outcomeBadge: Record<string, string> = {
   Selected: "bg-emerald-100 text-emerald-900", Rejected: "bg-red-100 text-red-900", "No-show": "bg-amber-100 text-amber-900",
   "Awaiting outcome": "bg-amber-50 text-amber-900 ring-1 ring-amber-200",
+  Confirmed: "bg-emerald-100 text-emerald-900", "Not coming": "bg-red-100 text-red-900",
 };
+
+// The candidate's answer on the reminder call, saved from the dialer (phase2 interview lists return it).
+function InterviewAnswer({ answer }: { answer?: string | null }) {
+  return <span className={"w-fit whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium " +
+    (answer ? outcomeBadge[answer] ?? "" : "bg-slate-100 text-slate-700")}>{answer || "Not confirmed yet"}</span>;
+}
+
+type ConfirmationDay = { total: number; confirmed: number; not_coming: number };
+// Today's and tomorrow's interviews by answer: all for Management, the recruiter's own otherwise.
+function InterviewConfirmations({ request }: { request: Request }) {
+  const state = useLoad<{ today: ConfirmationDay; tomorrow: ConfirmationDay }>(request, "phase2_interview_confirmations", "", 60000);
+  if (state.error) return <p className="mb-4 text-sm text-red-700" role="alert">{errorText(state.error)}</p>;
+  if (!state.data) return null;
+  return <div className="mb-4 grid gap-3 sm:grid-cols-2">
+    {([["Today", state.data.today], ["Tomorrow", state.data.tomorrow]] as const).map(([label, day]) => (
+      <Card key={label} className="p-4">
+        <h2 className="text-sm font-semibold">{label}: {day.total} {day.total === 1 ? "interview" : "interviews"}</h2>
+        <p className="mt-1 text-sm text-slate-700">
+          {day.confirmed} confirmed · {day.not_coming} not coming · {day.total - day.confirmed - day.not_coming} not confirmed yet
+        </p>
+      </Card>
+    ))}
+  </div>;
+}
 type PipelineRow = {
   id: string;
   candidate_id: string;
@@ -2478,6 +2505,7 @@ type PipelineRow = {
   credited?: boolean;
   can_open?: boolean;
   interview_status?: string;
+  confirmation?: string | null;
 };
 const interviewTime = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium", timeStyle: "short", timeZone: callbackTimeZone,
@@ -2546,6 +2574,7 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
   const rows = state.data ?? [];
   return <>
     <Title title={joined ? "Joined Candidates" : "Interviews"} action={joined && canAddCandidate ? <Button asChild><a href="/crm/candidates/new?joined=1">Add Candidate</a></Button> : undefined} />
+    {!joined && <InterviewConfirmations request={request} />}
     {!joined && <Card className="mb-4 p-4">
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
@@ -2574,6 +2603,7 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
               <th className="p-4">Candidate</th><th className="p-4">Mobile</th><th className="p-4">Email</th><th className="p-4">City</th><th className="p-4">Salary</th><th className="p-4">Company and role</th>
               {joined && <th className="p-4">Interview date</th>}
               <th className="p-4">{joined ? "Joined on" : "Interview (IST)"}</th>
+              {!joined && <th className="p-4">Candidate's answer</th>}
               {joined && <th className="p-4">Joining date</th>}
               {joined && <th className="p-4">Recruiter</th>}
               {joined && <th className="p-4">Incentive credit</th>}
@@ -2595,6 +2625,7 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
               {joined && <td className="p-4">{row.interview_date || "—"}</td>}
               <td className="p-4">{joined ? row.joined_on || "Date not recorded" :
                 row.interview_at && interviewTime.format(new Date(row.interview_at))}</td>
+              {!joined && <td className="p-4"><InterviewAnswer answer={row.confirmation} /></td>}
               {joined && <td className="p-4">{row.joining_date || "—"}</td>}
               {joined && <td className="p-4">{row.recruiter || "—"}</td>}
               {joined && <td className="p-4">
@@ -2637,6 +2668,7 @@ function AllInterviews({ request }: { request: Request }) {
   return <>
     <Title title="Interviews" />
     <p className="-mt-2 mb-4 text-sm text-slate-600">Interviews scheduled by all recruiters.</p>
+    <InterviewConfirmations request={request} />
     <div className="mb-4 flex gap-2" role="group" aria-label="Which interviews">
       {(["upcoming", "past"] as const).map((value) => (
         <Button key={value} variant={scope === value ? "default" : "outline"} aria-pressed={scope === value}
@@ -2896,6 +2928,7 @@ function CandidateInterviews({ request, id, canConfirm }: { request: Request; id
         {state.data.map((row) => <li key={row.id} className="py-3 text-sm">
           <p className="font-semibold">{row.company} · {row.role_title}</p>
           <p>{interviewTime.format(new Date(row.interview_at))} IST</p>
+          {!row.joined_on && new Date(row.interview_at).getTime() > Date.now() && <p className="mt-1"><InterviewAnswer answer={row.confirmation} /></p>}
           {row.joined_on ? <p>Joined {row.joined_on} · Credited to {row.recruiter}</p> : (
             <div className="mt-2 grid gap-2">
               {new Date(row.interview_at).getTime() <= Date.now() && (row.outcome ? (
