@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { CrmLoader } from "@/components/crm/crm-loader";
+import { ListTotal } from "@/components/crm/lead-status";
 import type { crmRequest } from "@/lib/crm-api";
 import { callbackBookingWindow } from "@/lib/crm-callback";
 
@@ -92,6 +93,65 @@ export function RejectCandidateLead({ request, id, onRejected }: { request: Requ
     </div>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </form>;
+}
+
+// Management only: rejects the selected leads through phase2_bulk_reject, 25 at a time.
+export function BulkRejectLeads({ request, ids, disabled, onPending, onComplete }: {
+  request: Request; ids: string[]; disabled: boolean; onPending: (pending: boolean) => void; onComplete: (text: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const count = `${ids.length} lead${ids.length === 1 ? "" : "s"}`;
+  async function reject(event: FormEvent) {
+    event.preventDefault();
+    if (!reason || busy) return;
+    setBusy(true);
+    onPending(true);
+    const total = { rejected: 0, busy: 0, blocked: 0 };
+    let processed = 0;
+    let failure = "";
+    try {
+      while (processed < ids.length) {
+        const batch = ids.slice(processed, processed + 25);
+        const result = await request<typeof total>("phase2_bulk_reject", { ids: batch, reason, note });
+        total.rejected += result.rejected;
+        total.busy += result.busy;
+        total.blocked += result.blocked;
+        processed += batch.length;
+      }
+    } catch (error) {
+      failure = ` · Unconfirmed: ${ids.length - processed}. ${errorText(error)}`;
+    }
+    setBusy(false);
+    onPending(false);
+    onComplete(`Rejected: ${total.rejected}` + (total.busy ? ` · On a call now: ${total.busy}` : "") +
+      (total.blocked ? ` · Unavailable: ${total.blocked}` : "") + failure);
+  }
+  if (!open) return <div className="mb-4"><Button type="button" variant="outline" className="text-red-700" disabled={disabled}
+    onClick={() => setOpen(true)}>Delete / reject {count}</Button></div>;
+  return <Card className="mb-4 border-red-200 p-4">
+    <form className="grid max-w-xl gap-2" onSubmit={(event) => void reject(event)}>
+      <h2 className="font-semibold">Delete / reject {count}</h2>
+      <p className="text-sm text-slate-600">The {ids.length === 1 ? "lead is" : "leads are"} removed from the recruiter’s CRM and moved to Rejected leads, where you can reopen {ids.length === 1 ? "it" : "them"}.</p>
+      <label className="grid gap-1 text-sm">Rejection reason
+        <select autoFocus className="w-full rounded-md border bg-white px-2 py-2" required value={reason} disabled={busy}
+          onChange={(event) => setReason(event.target.value)}>
+          <option value="">Select a reason</option>{reasons.map((option) => <option key={option}>{option}</option>)}
+        </select>
+      </label>
+      <label className="grid gap-1 text-sm">Comment (optional)
+        <textarea className="rounded-md border px-2 py-2" rows={2} maxLength={2000} value={note} disabled={busy}
+          onChange={(event) => setNote(event.target.value)} />
+      </label>
+      {(reason === "Do not call" || reason === "DND number") && <p className="text-xs text-red-800">This also applies Do Not Call to the saved contact details of every selected candidate.</p>}
+      <div className="flex gap-2">
+        <Button type="submit" variant="destructive" size="sm" disabled={!reason || busy}>{busy ? "Rejecting…" : `Reject ${count}`}</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+    </form>
+  </Card>;
 }
 
 type RejectedLead = {
@@ -230,6 +290,7 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
       </select></label>
       <Button type="submit">Apply dates</Button>
     </form>
+    <ListTotal request={request} list="rejected_leads" filters={dates} noun="rejected lead" revision={revision} />
     {feedback && <p role="status" className="text-sm">{feedback}</p>}
     {error ? <p role="alert">{error}</p> : !rows ? <CrmLoader label="Loading rejected leads…" /> : !rows.length ? <p>No rejected leads found.</p> :
       <ul className="grid gap-3">{rows.map((row) => {

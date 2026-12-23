@@ -26,7 +26,8 @@ import {
 } from "lucide-react";
 import { CandidateDeviceLog, CandidateOutcomeHistory, CallingCandidateDetails, CallingDashboard, ManualCall, StagingTestNumberApproval } from "@/components/crm/calling";
 import { HiringGroups } from "@/components/crm/hiring-groups";
-import { CandidateName, RejectCandidateLead, RejectedLeads } from "@/components/crm/rejected-leads";
+import { BulkRejectLeads, CandidateName, RejectCandidateLead, RejectedLeads } from "@/components/crm/rejected-leads";
+import { callStatusFilters, callStatusLabel, LeadStatusBadge, LeadStatusCounts, leadStatuses, ListTotal, type LeadCounts } from "@/components/crm/lead-status";
 import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
@@ -52,6 +53,7 @@ type Candidate = {
   name: string;
   city?: string;
   contact_status: string;
+  lead_status?: string;
   restriction: string;
   ownership: string;
   recruiter?: string;
@@ -157,6 +159,7 @@ const selectStyle =
   "min-h-10 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800";
 const textStyle = "text-sm text-slate-600";
 const candidateRefreshMs = 3000;
+const noRequest = (async () => null) as unknown as Request;
 
 function useLoad<T>(request: Request, operation: string, input = "", refreshMs = 0) {
   const [data, setData] = useState<T>();
@@ -1222,7 +1225,8 @@ function CandidateLookup({ request, operation, scope, management }: {
               ["Mobile", row.mobile_numbers?.join(", ")],
               ["Email", row.mail_ids?.join(", ")],
               ["City", [row.city, row.state].filter(Boolean).join(", ")],
-              ["Contact status", row.contact_status],
+              ["Lead status", row.lead_status],
+              ["Call status", callStatusLabel(row.contact_status)],
               ["Experience", row.experience],
               ["Skills", row.skills],
               ["Added on", row.created_at && new Date(row.created_at).toLocaleDateString("en-IN", { timeZone: callbackTimeZone })],
@@ -1291,6 +1295,7 @@ function CandidateList({
 }) {
   const [query, setQuery] = useState({
     q: "",
+    lead_status: "",
     status: "",
     city: "",
     qualification: "",
@@ -1318,14 +1323,25 @@ function CandidateList({
   const listOperation = incoming ? "incoming_leads" : leaderUid ? "leader_recruiter_leads" : "list";
   const listInput = { ...filters, mine, recruiter: recruiter?.uid ?? (filters.recruiter_filter || undefined), leader: leaderUid };
   const state = useLoad<Candidate[]>(request, listOperation, JSON.stringify({ ...listInput, ...cursor.at(-1) }));
+  const showCounts = callingPilot && listOperation === "list";
+  const counts = useLoad<LeadCounts | null>(showCounts ? request : noRequest, "phase2_lead_counts", JSON.stringify(listInput));
+  const canReject = showCounts && person.role === "management";
+  function pickStatus(change: { lead_status?: string; status?: string }) {
+    setQuery((current) => ({ ...current, ...change }));
+    setFilters((current) => ({ ...current, ...change }));
+    setCursor([]);
+    setSelected([]);
+    setDateSelection(null);
+  }
   const showAssignee = !incoming && (person.role === "management" || person.role === "leader");
   const directory = useAssigneeDirectory(request, showAssignee);
   const assigneeName = (row: Candidate) => !row.recruiter ? (row.ownership === "Assigned" ? "Assigned" : "Unassigned")
     : directory.names.get(row.recruiter) ?? (directory.pending ? "Loading…" : "Inactive recruiter");
   const assigneeGroup = (row: Candidate) => !row.recruiter ? "—" : directory.pending ? "Loading…"
     : directory.groups.get(row.recruiter)?.join(", ") ?? "No hiring group";
+  // Management can select any lead, because a lead that cannot be assigned can still be rejected.
   const eligible = (state.data ?? [])
-    .filter((row) => row.restriction === "Available" && row.ownership !== "On Hold")
+    .filter((row) => canReject || (row.restriction === "Available" && row.ownership !== "On Hold"))
     .map((row) => row.id);
   const selectedIds = dateSelection ?? selected.filter((id) => eligible.includes(id));
   const selectedSet = new Set(selectedIds);
@@ -1353,10 +1369,10 @@ function CandidateList({
       const shown = rows.slice(0, limit);
       await request("phase2_export_log", { rows: shown.length });
       downloadCsv(`candidates-${new Date().toISOString().slice(0, 10)}.csv`,
-        ["Candidate ID", "Name", "Mobile", "Email", "City", "State", "Experience", "Skills", "Contact status", "Restriction",
+        ["Candidate ID", "Name", "Mobile", "Email", "City", "State", "Experience", "Skills", "Lead status", "Call status", "Restriction",
           "Recruiter", "Group", "Added on"],
         shown.map((row) => [row.candidate_code ?? "", row.name, (row.mobile_numbers ?? []).join(" / "), (row.mail_ids ?? []).join(" / "),
-          row.city ?? "", row.state ?? "", row.experience ?? "", row.skills ?? "", row.contact_status, row.restriction,
+          row.city ?? "", row.state ?? "", row.experience ?? "", row.skills ?? "", row.lead_status ?? "", callStatusLabel(row.contact_status), row.restriction,
           assigneeName(row), assigneeGroup(row), new Date(row.created_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })]));
       setExporting(rows.length > limit ? `Exported the first ${limit} leads. Narrow the filters to export the rest.` : `Exported ${shown.length} leads.`);
     } catch (reason) {
@@ -1440,15 +1456,26 @@ function CandidateList({
           value={query.city}
           onChange={(e) => setQuery({ ...query, city: e.target.value })}
         />
+        {showCounts && (
+          <select
+            className={selectStyle}
+            aria-label="Lead status"
+            value={query.lead_status}
+            onChange={(e) => setQuery({ ...query, lead_status: e.target.value })}
+          >
+            <option value="">All lead statuses</option>
+            {leadStatuses.map((status) => <option key={status}>{status}</option>)}
+          </select>
+        )}
         <select
           className={selectStyle}
-          aria-label="Contact status"
+          aria-label="Call status"
           value={query.status}
           onChange={(e) => setQuery({ ...query, status: e.target.value })}
         >
-          <option value="">All contact statuses</option>
-          {statuses.map((status) => (
-            <option key={status}>{status}</option>
+          <option value="">All call statuses</option>
+          {(showCounts ? callStatusFilters : statuses).map((status) => (
+            <option key={status} value={status}>{callStatusLabel(status)}</option>
           ))}
         </select>
         {bulkRole && (
@@ -1548,6 +1575,8 @@ function CandidateList({
           Apply filters
         </Button>
       </form>
+      {showCounts && <LeadStatusCounts counts={counts.data ?? undefined} pending={counts.pending} error={counts.error}
+        leadStatus={filters.lead_status} callStatus={filters.status} disabled={assigning || selectingDate} onPick={pickStatus} />}
       {canSelectDate && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" disabled={selectionDisabled || !!state.error}
@@ -1569,6 +1598,18 @@ function CandidateList({
             setDateSelection(null);
             setCursor([]);
             state.reload();
+            counts.reload();
+          }} />
+      )}
+      {canReject && selectedIds.length > 0 && (
+        <BulkRejectLeads request={request} ids={selectedIds} disabled={selectionDisabled} onPending={setAssigning}
+          onComplete={(text) => {
+            setAssignmentResult(text);
+            setSelected([]);
+            setDateSelection(null);
+            setCursor([]);
+            state.reload();
+            counts.reload();
           }} />
       )}
       {state.pending ? (
@@ -1593,7 +1634,7 @@ function CandidateList({
                   ...(stagingHandoffs ? candidateSpreadsheetFields.map(([, label]) => label) :
                     hostedStaging ? ["Candidate ID", "Candidate", "City"] : ["Candidate", "City"]),
                   ...(person.role === "management" ? ["Date added (IST)"] : []),
-                  "Contact status", "Restriction", ...(incoming ? ["Team leader", "Recruiter"] : showAssignee ? ["Recruiter", "Group"] : ["Assignment"]),
+                  ...(showCounts ? ["Lead status"] : []), "Call status", "Restriction", ...(incoming ? ["Team leader", "Recruiter"] : showAssignee ? ["Recruiter", "Group"] : ["Assignment"]),
                 ].map((key) => (
                   <th key={key} className="p-4">
                     {key}
@@ -1639,7 +1680,8 @@ function CandidateList({
                       day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata",
                     }).format(new Date(row.created_at))}</time>
                   </td>}
-                  <td className="p-4">{row.contact_status}</td>
+                  {showCounts && <td className="p-4"><LeadStatusBadge status={row.lead_status} /></td>}
+                  <td className="p-4">{callStatusLabel(row.contact_status)}</td>
                   <td className="p-4">{row.restriction}</td>
                   {incoming ? (
                     <>
@@ -2174,7 +2216,8 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
               }} />}
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-              <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-medium text-blue-900">{row.contact_status}</span>
+              <LeadStatusBadge status={row.lead_status} prefix />
+              <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-medium text-blue-900">{callStatusLabel(row.contact_status)}</span>
               <span className={row.restriction === "Available"
                 ? "rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-900"
                 : "rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-950"}>{row.restriction}</span>
@@ -2521,6 +2564,8 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
       </form>
       {filterError && <p className="mt-2 text-sm text-red-700" role="alert">{filterError}</p>}
     </Card>}
+    <ListTotal request={request} list={joined ? "phase2_joined_candidates" : "phase2_interviews"} filters={dates}
+      noun={joined ? "joined candidate" : "interview"} revision={state.data} />
     <Card className="overflow-x-auto">
       {state.pending ? message("Loading candidates…") : state.error ? message(state.error) : rows.length ? (
         <table className="w-full min-w-[36rem] text-left text-sm">
@@ -2628,6 +2673,7 @@ function AllInterviews({ request }: { request: Request }) {
       </form>
       {filterError && <p className="mt-2 text-sm text-red-700" role="alert">{filterError}</p>}
     </Card>
+    <ListTotal request={request} list="phase2_all_interviews" filters={{ scope, ...filters }} noun="interview" />
     <Card className="overflow-x-auto">
       {state.pending ? message("Loading interviews…") : state.error ? message(errorText(state.error)) : rows.length ? (
         <table className="w-full min-w-[40rem] text-left text-sm">

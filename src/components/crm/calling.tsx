@@ -203,6 +203,7 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
     future_callback?: boolean;
     attempts_used?: number;
     attempt_limit?: number;
+    limit_scope?: "day" | "total";
   }>(
     request, "phase2_call_status", JSON.stringify({ id }),
   );
@@ -296,7 +297,7 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
         <PopoverTrigger asChild>
           <Button type="button" variant="outline" disabled={!canContact}
             onClick={(event) => { event.preventDefault(); if (!open) void start(); }}>
-            {limitReached ? "Call limit reached" : busy && !open ? "Reserving…" : status.data?.claim_id ? "Resume call" : hasFutureCallback ? "Call now" : "Call"}
+            {limitReached ? (status.data?.limit_scope === "day" ? "Today's call limit reached" : "Call limit reached") : busy && !open ? "Reserving…" : status.data?.claim_id ? "Resume call" : hasFutureCallback ? "Call now" : "Call"}
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-[min(22rem,calc(100vw-2rem))]">
@@ -349,7 +350,7 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
       {template && <p className="mt-1 max-w-sm text-sm text-slate-600">{template.text}</p>}
       {attemptsUsed !== undefined && attemptLimit !== undefined && (
         <p className="mt-1 text-sm text-slate-600" role="status">
-          {attemptsUsed} of {attemptLimit} call attempts recorded
+          {attemptsUsed} of {attemptLimit} {status.data?.limit_scope === "day" ? "calls recorded today" : "call attempts recorded"}
         </p>
       )}
       {!open && error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}

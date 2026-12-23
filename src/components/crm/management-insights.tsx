@@ -132,6 +132,7 @@ export function UntouchedLeads({ request, management }: { request: Request; mana
           {moving ? "Moving…" : `Move ${selected.length || ""} lead${selected.length === 1 ? "" : "s"}`}
         </Button>
       </form>}
+      {recruiter && <p role="status" className="mb-3 text-sm font-semibold">{rows.length} untouched lead{rows.length === 1 ? "" : "s"} for this recruiter</p>}
       {!rows.length ? <p className="text-sm text-emerald-700">No untouched leads. Every assigned lead has been worked on.</p> :
         <Card className="overflow-x-auto">
           <table className="w-full text-left text-sm">
