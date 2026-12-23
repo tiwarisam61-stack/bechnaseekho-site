@@ -120,6 +120,15 @@ class PhoneActivity : Activity() {
                 setPadding(dp(14), dp(10), dp(14), dp(10))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
         }
+        CareerSyncInCallService.leadInfo[call]?.let { details ->
+            root.addView(TextView(this).apply {
+                text = details
+                textSize = 17f
+                setTextColor(0xff0b5d33.toInt())
+                setBackgroundColor(0xffe3f5ea.toInt())
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        }
         root.addView(TextView(this).apply {
             text = when (call.state) {
                 Call.STATE_RINGING -> "Incoming call"

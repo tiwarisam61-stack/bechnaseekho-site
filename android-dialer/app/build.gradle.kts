@@ -21,8 +21,8 @@ android {
         applicationId = "com.careersync.dialer.staging"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = if (hostedCrmOrigin == liveCrmOrigin) "0.25" else "0.25-staging"
+        versionCode = 26
+        versionName = if (hostedCrmOrigin == liveCrmOrigin) "0.26" else "0.26-staging"
         val origin = hostedCrmOrigin ?: "http://127.0.0.1:5194"
         buildConfigField("String", "CRM_ENDPOINT", "\"$origin/api/careersync-crm\"")
         buildConfigField("boolean", "DESKTOP_SIGN_IN", (hostedCrmOrigin != null).toString())

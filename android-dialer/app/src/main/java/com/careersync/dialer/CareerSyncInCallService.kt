@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.telecom.Call
+import android.telecom.DisconnectCause
 import android.telecom.InCallService
 import android.telecom.TelecomManager
 import org.json.JSONArray
@@ -79,7 +80,7 @@ internal class CareerSyncInCallService : InCallService() {
     private fun track(call: Call, state: Int) {
         val details = call.details
         trackers[call]?.let {
-            it.transition(state, details.connectTimeMillis)
+            it.transition(state, details.connectTimeMillis, details.disconnectCause?.code)
             return
         }
         val request = pending
@@ -87,7 +88,8 @@ internal class CareerSyncInCallService : InCallService() {
             pending = null
             val tracker = Tracker(request, telemetryOutbox(this))
             trackers[call] = tracker
-            tracker.transition(state, details.connectTimeMillis)
+            request.lead?.let { leadInfo[call] = it }
+            tracker.transition(state, details.connectTimeMillis, details.disconnectCause?.code)
             main.removeCallbacks(pulse)
             main.postDelayed(pulse, 10000)
         }
@@ -113,7 +115,8 @@ internal class CareerSyncInCallService : InCallService() {
     }
 
     override fun onCallRemoved(call: Call) {
-        trackers.remove(call)?.transition(Call.STATE_DISCONNECTED)
+        trackers.remove(call)?.transition(Call.STATE_DISCONNECTED, 0L, call.details.disconnectCause?.code)
+        leadInfo.remove(call)
         val ringing = incoming.remove(call)
         // Log only calls from an identified candidate; other numbers never leave the phone a second time.
         if (ringing != null && callerInfo.remove(call) != null) {
@@ -130,6 +133,7 @@ internal class CareerSyncInCallService : InCallService() {
         main.removeCallbacks(pulse)
         callsForUi.clear()
         callerInfo.clear()
+        leadInfo.clear()
         incoming.clear()
         current = null
         getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION)
@@ -181,7 +185,7 @@ internal class CareerSyncInCallService : InCallService() {
 
         private fun now(): Instant = request.dialedAt.plusMillis(SystemClock.elapsedRealtime() - request.preparedAt)
 
-        fun transition(callState: Int, connectedAtMillis: Long = 0L) {
+        fun transition(callState: Int, connectedAtMillis: Long = 0L, cause: Int? = null) {
             if (finishedAt != null) return
             val next = when (callState) {
                 Call.STATE_ACTIVE -> "active"
@@ -199,7 +203,11 @@ internal class CareerSyncInCallService : InCallService() {
                 activeSince = if (state == "dialing" && intervals.length() == 0 &&
                     !connectedAt.isBefore(request.dialedAt) && !connectedAt.isAfter(time)) connectedAt else time
             }
-            if (next == "ended") finishedAt = time
+            if (next == "ended") {
+                finishedAt = time
+                // A call the network never placed (no signal, SIM error) is not a "no answer".
+                lastEnded = Ended(request.id, intervals.length() == 0 && connectedAtMillis <= 0L && cause in RANG_OUT)
+            }
             state = next
             send()
         }
@@ -230,10 +238,15 @@ internal class CareerSyncInCallService : InCallService() {
 
     private data class PendingDial(
         val id: String, val uri: String, val dialedAt: Instant, val device: String, val token: String,
-        val reference: String = UUID.randomUUID().toString(), val preparedAt: Long = SystemClock.elapsedRealtime(),
+        val lead: String?, val reference: String = UUID.randomUUID().toString(), val preparedAt: Long = SystemClock.elapsedRealtime(),
     )
 
+    /** The last CRM call that ended on this phone, and whether it was dialed but never picked up. */
+    data class Ended(val id: String, val unanswered: Boolean)
+
     companion object {
+        private val RANG_OUT = setOf(DisconnectCause.LOCAL, DisconnectCause.REMOTE, DisconnectCause.CANCELED,
+            DisconnectCause.MISSED, DisconnectCause.REJECTED, DisconnectCause.BUSY)
         private const val REFERENCE = "com.careersync.dialer.CRM_CALL_REFERENCE"
         private const val INCOMING_CHANNEL = "careersync.incoming"
         private const val ONGOING_CHANNEL = "careersync.ongoing"
@@ -254,10 +267,13 @@ internal class CareerSyncInCallService : InCallService() {
             private set
         val callsForUi = mutableListOf<Call>()
         val callerInfo = mutableMapOf<Call, CallerId.Info>()
+        val leadInfo = mutableMapOf<Call, String>()
+        var lastEnded: Ended? = null
+            private set
         var onUiChange: (() -> Unit)? = null
 
-        fun prepare(id: String, uri: String, dialedAt: Instant, device: String, token: String): Bundle {
-            val request = PendingDial(id, uri, dialedAt, device, token)
+        fun prepare(id: String, uri: String, dialedAt: Instant, device: String, token: String, lead: String? = null): Bundle {
+            val request = PendingDial(id, uri, dialedAt, device, token, lead)
             pending = request
             Handler(Looper.getMainLooper()).postDelayed({ if (pending === request) pending = null }, 30000)
             return Bundle().apply {

@@ -25,7 +25,7 @@ The saved sign-in ends when the recruiter taps **Sign out**, when Firebase refus
 
 ## Power dialing (0.22+)
 
-**Start power dialing** asks the server (`phase3_android_next`) for the recruiter's next lead from the same queue the desktop uses. The server reserves it with `phase2_call_start` and queues one request with `phase3_android_queue`, so assignment, Do Not Call, restrictions, callbacks, interviews, attempt limits and the staging test-number allowlist all still apply. A lead that cannot be handed off is rolled back and passed over for this power session (at most ten per request). The phone redeems the request and places the SIM call straight away. When the call ends, it opens the outcome form. Five seconds after the outcome syncs, it calls the next lead. The server hands out one call at a time: a waiting request is returned again, an open call reports `call_in_progress`, and an unsaved outcome reports `outcome_needed`. Power dialing only advances while the app is open; **Stop power dialing** pauses it at any point.
+**Start power dialing** asks the server (`phase3_android_next`) for the recruiter's next lead from the same queue the desktop uses. The server reserves it with `phase2_call_start` and queues one request with `phase3_android_queue`, so assignment, Do Not Call, restrictions, callbacks, interviews, attempt limits and the staging test-number allowlist all still apply. A lead that cannot be handed off is rolled back and passed over for this power session (at most ten per request). The phone redeems the request and places the SIM call straight away. When the call ends, it opens the outcome form. After the outcome syncs, it moves to the next lead. The server hands out one call at a time: a waiting request is returned again, an open call reports `call_in_progress`, and an unsaved outcome reports `outcome_needed`. Power dialing only advances while the app is open; **Stop power dialing** pauses it at any point.
 
 ## Caller ID for candidates (0.23+)
 
@@ -34,6 +34,14 @@ While CareerSync Dialer is the default Phone app, each incoming call's number is
 ## WhatsApp follow-up after a missed call (0.24+)
 
 When the recruiter saves **No answer** or **Busy**, the outcome form offers **Save + WhatsApp**. The phone sends only the call's command ID and the template ID `missed-call` (`phase3_android_followup_message`). The API turns the ID into the approved "Missed call follow-up" text from `src/lib/crm-message-templates.ts`, so the phone can't send free text. The server queues the draft only while that call's reservation is still open and its outcome isn't saved. `crm.prepare_test_dial` re-checks assignment, Do Not Call and the staging test-number rules, as it does for desktop drafts. The phone then opens WhatsApp (or WhatsApp Business) with the draft, and the recruiter presses Send. The outcome is saved either way. The queue and the hand-off are both audited.
+
+## Power dialing controls (0.26+)
+
+- **Details first.** Each lead's name, city, experience, last call, last note and the reason it was picked are shown for six seconds before the call, and again on the call screen. `phase3_android_next` returns them as `lead`. **Call now** starts at once.
+- **All outcomes.** The outcome form has one button for every CRM outcome, plus **Interview scheduled**. That one offers the open requirements (or a company and role) and a time. `phase3_android_save_outcome` then records the call as Interested and books the interview in one transaction.
+- **Auto No answer.** When a power-dialed call ends without being picked up, **Not Answered** is saved after five seconds unless the recruiter taps **Change**. This needs the default Phone role, because only then does the phone know whether the call connected. A call the network never placed is not saved automatically.
+- **Skip and Pause.** **Skip this lead today** uses the queue's existing skip. **Pause** hands the waiting lead back (`phase3_android_skip` with `action: "release"`) and sets the recruiter's break (`phase2_set_availability`), which the live team status shows. **Resume dialing** sets it back to Available.
+- **Long calls.** While the phone reports a call, its reservation is extended, so the outcome of a call longer than ten minutes can still be saved.
 
 ## My day (0.24+)
 
