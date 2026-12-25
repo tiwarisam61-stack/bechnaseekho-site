@@ -24,6 +24,8 @@ import {
   ClipboardList,
   CalendarCheck,
   Filter,
+  Inbox,
+  ListTodo,
 } from "lucide-react";
 import { CandidateDeviceLog, CandidateOutcomeHistory, CallingCandidateDetails, CallingDashboard, ManualCall, StagingTestNumberApproval } from "@/components/crm/calling";
 import { HiringGroups } from "@/components/crm/hiring-groups";
@@ -33,6 +35,7 @@ import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
+import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead } from "@/components/crm/recruiter-work";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
 import { downloadCsv, RecruiterScorecard, SourcePerformance, UntouchedLeads } from "@/components/crm/management-insights";
 import { Button } from "@/components/ui/button";
@@ -379,7 +382,8 @@ function CrmEmployeeWorkspace({
       : founderView
         ? ([["/crm/candidates", "Candidates", Users], ["/crm/my-team", "My Team", UserRoundCheck]] as const)
         : ([["/crm/candidates", "Candidates", Users], ["/crm/my-candidates", "My Candidates", UserRoundCheck]] as const)),
-    ...((callingPilot && person.role === "recruiter" ? [["/crm/candidates/new", "Add Candidate", UserPlus]] : []) as NavItem[]),
+    ...((callingPilot && person.role === "recruiter" ? [["/crm/pending-work", "Pending work", ListTodo], ["/crm/candidates/new", "Add Candidate", UserPlus]]
+      : callingPilot && person.role === "management" ? [["/crm/lead-requests", "Lead requests", Inbox]] : []) as NavItem[]),
     ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([["/crm/interviews", "Interviews", CalendarDays]] as const) : []),
     ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([
       ["/crm/joined-candidates", "Joined Candidates", BadgeCheck],
@@ -467,6 +471,10 @@ function CrmEmployeeWorkspace({
     path === "/crm/allocations"
   ) {
     content = <CandidateList key={path} request={request} path={path} person={person} />;
+  } else if (path === "/crm/pending-work" && callingPilot && person.role === "recruiter") {
+    content = <PendingWork request={request} />;
+  } else if (path === "/crm/lead-requests" && callingPilot && person.role === "management") {
+    content = <LeadRequests request={request} />;
   } else if (path === "/crm/candidates/new" && callingPilot && person.role === "recruiter") {
     content = <Manual request={request} numbered={false} own />;
   } else if (path === "/crm/candidates/new" && (lead(person) || person.role === "marketing")) {
@@ -918,6 +926,7 @@ function Overview({ request, role }: { request: Request; role: Session["role"] }
         <Button asChild><a href="/crm/candidates/new">Create lead</a></Button>
       )} />
       {role === "leader" && <TeamRecruiters request={request} />}
+      {callingPilot && role === "management" && <LeadRequestsNotice request={request} />}
       {stagingHandoffs && role === "management" && <FounderTeam request={request} />}
       {callingPilot && role === "management" && <StagingTestNumberApproval request={request} />}
       {callingPilot && role === "recruiter" && <RecruiterToday request={request} />}
@@ -1935,6 +1944,7 @@ function JoinedRecruiterSelect({ request }: { request: Request }) {
 function Manual({ request, numbered, joined = false, own = false }: { request: Request; numbered: boolean; joined?: boolean; own?: boolean }) {
   const [state, setState] = useState("");
   const [saved, setSaved] = useState<string>();
+  const [taken, setTaken] = useState<{ key: string; contact: Record<string, unknown> }>();
   const [busy, setBusy] = useState(false);
   return (
     <>
@@ -1949,6 +1959,7 @@ function Manual({ request, numbered, joined = false, own = false }: { request: R
             setBusy(true);
             setState("");
             setSaved(undefined);
+            setTaken(undefined);
             try {
               const result: { outcome: string; customer_id?: string; candidate_id?: string } = own
                 ? await request<{ outcome: string; customer_id?: string; candidate_id?: string }>("phase2_recruiter_add_lead", input)
@@ -1959,6 +1970,8 @@ function Manual({ request, numbered, joined = false, own = false }: { request: R
                   : { outcome: await request<string>("create", input), customer_id: undefined };
               if (result.customer_id) form.reset();
               if (own) setSaved(result.candidate_id);
+              if (own && result.outcome === "exists") setTaken({ key: crypto.randomUUID(),
+                contact: { name: input.name, phone: input.phone, alternate_phone: input.alternate_phone, email: input.email } });
               setState({
                 created: joined && result.customer_id ? `Joined candidate saved with Candidate ID ${result.customer_id}.`
                   : own ? `Candidate ${result.customer_id} added to your leads.`
@@ -1968,7 +1981,7 @@ function Manual({ request, numbered, joined = false, own = false }: { request: R
                 invalid: own ? "Enter a valid name and 10-digit mobile number. Check the email too, if you added one."
                   : "Enter a valid name and at least one contact method.",
                 yours: "This candidate is already in your leads.",
-                exists: "This mobile number or email is already in the CRM. Ask Management if you need this lead.",
+                exists: "This mobile number or email is already in the CRM. You can ask Management for this lead.",
                 do_not_call: "This person asked not to be called, so they can't be added.",
               }[result.outcome] ?? result.outcome);
             } catch (error) {
@@ -2005,6 +2018,7 @@ function Manual({ request, numbered, joined = false, own = false }: { request: R
           {state && message(state)}
           {saved && <Button asChild variant="outline" className="mt-3"><a href={"/crm/candidates/" + saved}>Open candidate</a></Button>}
         </form>
+        {taken && <RequestLead key={taken.key} request={request} contact={taken.contact} />}
       </Card>
     </>
   );

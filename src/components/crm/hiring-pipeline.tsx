@@ -6,6 +6,7 @@ import type { crmRequest } from "@/lib/crm-api";
 import { CrmLoader } from "@/components/crm/crm-loader";
 import { istDay, percent, periods } from "@/components/crm/dialer-report";
 import { downloadCsv } from "@/components/crm/management-insights";
+import { OpeningMatches } from "@/components/crm/recruiter-work";
 
 // Requirements board, joining follow-ups and hiring funnel. The server decides each person's scope.
 
@@ -120,7 +121,9 @@ export function RequirementsBoard({ request, management, recruiter = false }: { 
                 setRefresh((value) => value + 1);
               }}>Mark filled</Button>}
             </div>}
-            {opened === row.id && <RequirementCandidates request={request} id={row.id} />}
+            {recruiter && row.status === "Open" && <Button type="button" size="sm" variant="outline" className="mt-3" aria-expanded={opened === row.id}
+              onClick={() => setOpened(opened === row.id ? undefined : row.id)}>{opened === row.id ? "Hide matching candidates" : "Matching candidates"}</Button>}
+            {opened === row.id && (recruiter ? <OpeningMatches request={request} id={row.id} /> : <RequirementCandidates request={request} id={row.id} />)}
           </Card>;
         })}</div>}
     </>}
