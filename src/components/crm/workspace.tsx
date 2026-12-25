@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   History,
   GitCompare,
+  UserPlus,
   UserRoundCheck,
   Phone,
   Mail,
@@ -369,7 +370,8 @@ function CrmEmployeeWorkspace({
     new URLSearchParams(window.location.search).get("joined") === "1";
   if (person.designation === "manager") return <ProcessManager request={request} person={person} path={path} />;
   const founderView = stagingHandoffs && person.role === "management";
-  const nav: ReadonlyArray<readonly [string, string, typeof Activity]> = [
+  type NavItem = readonly [string, string, typeof Activity];
+  const nav: ReadonlyArray<NavItem> = [
     ["/crm/dashboard", "Dashboard", LayoutDashboard],
     ...(callingPilot && person.role !== "marketing" && person.role !== "management" ? ([["/crm/calling", "Calling & Follow-ups", Phone]] as const) : []),
     ...(person.role === "leader"
@@ -377,6 +379,7 @@ function CrmEmployeeWorkspace({
       : founderView
         ? ([["/crm/candidates", "Candidates", Users], ["/crm/my-team", "My Team", UserRoundCheck]] as const)
         : ([["/crm/candidates", "Candidates", Users], ["/crm/my-candidates", "My Candidates", UserRoundCheck]] as const)),
+    ...((callingPilot && person.role === "recruiter" ? [["/crm/candidates/new", "Add Candidate", UserPlus]] : []) as NavItem[]),
     ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([["/crm/interviews", "Interviews", CalendarDays]] as const) : []),
     ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([
       ["/crm/joined-candidates", "Joined Candidates", BadgeCheck],
@@ -464,6 +467,8 @@ function CrmEmployeeWorkspace({
     path === "/crm/allocations"
   ) {
     content = <CandidateList key={path} request={request} path={path} person={person} />;
+  } else if (path === "/crm/candidates/new" && callingPilot && person.role === "recruiter") {
+    content = <Manual request={request} numbered={false} own />;
   } else if (path === "/crm/candidates/new" && (lead(person) || person.role === "marketing")) {
     content = <Manual request={request} numbered={(stagingHandoffs && lead(person)) || (hostedStaging && person.role === "management")} joined={joinedForm} />;
   } else if (path === "/crm/candidates/import" && lead(person))
@@ -1420,7 +1425,7 @@ function CandidateList({
               <Button asChild variant="outline"><a href="/crm/candidates/import">Import spreadsheet leads</a></Button>
               <Button asChild variant="outline"><a href="/crm/archived-leads">Archived leads</a></Button>
             </div>
-          ) : !recruiter && (lead(person) || person.role === "marketing") && (
+          ) : !recruiter && (lead(person) || person.role === "marketing" || (callingPilot && person.role === "recruiter")) && (
             <div className="flex flex-wrap gap-2">
               {person.role === "management" && !allocation && (
                 <Button type="button" variant="outline" disabled={exporting.startsWith("Collecting") || directory.pending}
@@ -1926,8 +1931,10 @@ function JoinedRecruiterSelect({ request }: { request: Request }) {
   );
 }
 
-function Manual({ request, numbered, joined = false }: { request: Request; numbered: boolean; joined?: boolean }) {
+// `own`: a recruiter adds a candidate, who is assigned to that recruiter (phase2_recruiter_add_lead).
+function Manual({ request, numbered, joined = false, own = false }: { request: Request; numbered: boolean; joined?: boolean; own?: boolean }) {
   const [state, setState] = useState("");
+  const [saved, setSaved] = useState<string>();
   const [busy, setBusy] = useState(false);
   return (
     <>
@@ -1941,19 +1948,28 @@ function Manual({ request, numbered, joined = false }: { request: Request; numbe
             const input = Object.fromEntries(new FormData(form));
             setBusy(true);
             setState("");
+            setSaved(undefined);
             try {
-              const result = joined
+              const result: { outcome: string; customer_id?: string; candidate_id?: string } = own
+                ? await request<{ outcome: string; customer_id?: string; candidate_id?: string }>("phase2_recruiter_add_lead", input)
+                : joined
                 ? await request<{ outcome: string; customer_id?: string }>("phase2_joined_candidate_create", input)
                 : numbered
                   ? await request<{ outcome: string; customer_id?: string }>("create_numbered_lead", input)
                   : { outcome: await request<string>("create", input), customer_id: undefined };
               if (result.customer_id) form.reset();
+              if (own) setSaved(result.candidate_id);
               setState({
                 created: joined && result.customer_id ? `Joined candidate saved with Candidate ID ${result.customer_id}.`
+                  : own ? `Candidate ${result.customer_id} added to your leads.`
                   : result.customer_id ? `Lead saved with Candidate ID ${result.customer_id}.` : "Candidate saved.",
                 review: "Submitted for duplicate review.",
                 submitted: "Lead submitted.",
-                invalid: "Enter a valid name and at least one contact method.",
+                invalid: own ? "Enter a valid name and 10-digit mobile number. Check the email too, if you added one."
+                  : "Enter a valid name and at least one contact method.",
+                yours: "This candidate is already in your leads.",
+                exists: "This mobile number or email is already in the CRM. Ask Management if you need this lead.",
+                do_not_call: "This person asked not to be called, so they can't be added.",
               }[result.outcome] ?? result.outcome);
             } catch (error) {
               setState(errorText(error));
@@ -1969,7 +1985,7 @@ function Manual({ request, numbered, joined = false }: { request: Request; numbe
                 <Input
                   name={field}
                   type={joinedDateFields.has(field) ? "date" : undefined}
-                  required={field === "name" || (joined && field === "joined_on")}
+                  required={field === "name" || (own && field === "phone") || (joined && field === "joined_on")}
                   maxLength={joinedDateFields.has(field) ? undefined : field === "email" ? 254 : 160}
                 />
               </label>
@@ -1987,6 +2003,7 @@ function Manual({ request, numbered, joined = false }: { request: Request; numbe
             {joined ? "Save joined candidate" : numbered ? "Save lead" : "Save candidate"}
           </Button>
           {state && message(state)}
+          {saved && <Button asChild variant="outline" className="mt-3"><a href={"/crm/candidates/" + saved}>Open candidate</a></Button>}
         </form>
       </Card>
     </>
