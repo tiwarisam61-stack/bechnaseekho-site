@@ -35,7 +35,8 @@ import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
-import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead } from "@/components/crm/recruiter-work";
+import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
+import { RefusalFields } from "@/components/crm/refusals";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
 import { downloadCsv, RecruiterScorecard, SourcePerformance, UntouchedLeads } from "@/components/crm/management-insights";
@@ -933,6 +934,7 @@ function Overview({ request, role }: { request: Request; role: Session["role"] }
       {stagingHandoffs && role === "management" && <FounderTeam request={request} />}
       {callingPilot && role === "management" && <StagingTestNumberApproval request={request} />}
       {callingPilot && role === "recruiter" && <RecruiterToday request={request} />}
+      {callingPilot && role === "recruiter" && <WeeklyProgress request={request} />}
       {callingPilot && role === "recruiter" && <TodayCalling request={request} />}
       {state.pending
         ? message("Loading dashboard…")
@@ -2307,7 +2309,10 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
               {callingPilot && statusDraft === interviewScheduledOption
                 ? <Button type="button" className="bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy}
                     onClick={() => setInterviewOpen(true)}>Schedule interview</Button>
-                : <Button disabled={busy}>{stagingHandoffs ? "Save disposition" : "Save status"}</Button>}
+                : <>
+                  {callingPilot && statusDraft === "Not Interested" && <RefusalFields request={request} />}
+                  <Button disabled={busy}>{stagingHandoffs ? "Save disposition" : "Save status"}</Button>
+                </>}
             </form>
             {callingPilot && <ScheduleInterviewDialog request={request} id={id} name={row.name} open={interviewOpen}
               onOpenChange={setInterviewOpen} onScheduled={() => {
@@ -2379,7 +2384,7 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
             : message("No assignments recorded.")}
         </Card>}
         {callingPilot && person.role !== "marketing" && <CandidateInterviews key={id + ":" + interviewsRevision} request={request} id={id}
-          canConfirm={lead(person)} />}
+          canConfirm={lead(person)} canMessage={person.role === "recruiter"} />}
         <Card className="p-5">
           <h2 className="font-bold">Job applications</h2>
           {row.applications.length
@@ -2909,7 +2914,7 @@ function InterviewOutcomeForm({ request, row, onSaved }: { request: Request; row
   </form>;
 }
 
-function CandidateInterviews({ request, id, canConfirm }: { request: Request; id: string; canConfirm: boolean }) {
+function CandidateInterviews({ request, id, canConfirm, canMessage }: { request: Request; id: string; canConfirm: boolean; canMessage: boolean }) {
   const state = useLoad<InterviewRow[]>(request, "phase2_candidate_interviews", JSON.stringify({ id }));
   const [editing, setEditing] = useState<InterviewRow>();
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -2980,6 +2985,8 @@ function CandidateInterviews({ request, id, canConfirm }: { request: Request; id
                 setEditing(row);
                 setScheduleOpen(true);
               }}>Reschedule</Button>
+              {canMessage && new Date(row.interview_at).getTime() > Date.now() && <div className="flex flex-wrap items-center gap-2">
+                <SendDetails request={request} id={id} details={{ interview_id: row.id }} label="Send interview details on WhatsApp" /></div>}
               {canConfirm && new Date(row.interview_at).getTime() <= Date.now() && row.outcome !== "Rejected" && row.outcome !== "No-show" && (
                 <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void save(event, "phase2_interview_joined", row.id)}>
                   <label className="grid gap-1">Joining date

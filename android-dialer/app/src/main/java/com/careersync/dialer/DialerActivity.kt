@@ -890,7 +890,7 @@ class DialerActivity : Activity() {
                 return
             }
             val number = uri.removePrefix("tel:")
-            val draft = target.optString("message_text").take(500)
+            val draft = target.optString("message_text").take(1000)
             try {
                 if (channel == "sms") {
                     startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
@@ -1005,6 +1005,7 @@ class DialerActivity : Activity() {
                 }
                 outcome == "Interview Scheduled" -> bookInterview(payload, text, back)
                 outcome == "Interested" -> offerJobDetails(payload, text, back)
+                outcome == "Not Interested" -> askRefusalReason(payload, text, back)
                 outcome == "Do Not Call" -> AlertDialog.Builder(this)
                     .setTitle("Mark Do not call?")
                     .setMessage("Nobody on the team will be able to call this candidate again.")
@@ -1054,6 +1055,18 @@ class DialerActivity : Activity() {
                 val text = notes.text.toString()
                 // The outcome is still to be saved, so this screen comes back after WhatsApp opens.
                 sendWhatsApp(commandId, "followup_message", JSONObject().put("template_id", "resume-request")) {
+                    whenFree { editOutcome(request, text) }
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
+        if (interview != null) form.addView(Button(this).apply {
+            text = "Send interview details on WhatsApp"
+            isAllCaps = false
+            setOnClickListener {
+                if (outcomeDialog?.isShowing != true) return@setOnClickListener
+                outcomeDialog?.dismiss()
+                val text = notes.text.toString()
+                sendWhatsApp(commandId, "good_call", JSONObject().put("kind", "interview").put("interview_id", interview.getString("id"))) {
                     whenFree { editOutcome(request, text) }
                 }
             }
@@ -1198,7 +1211,7 @@ class DialerActivity : Activity() {
                     "WhatsApp opens with the message ready. You press Send.")
                 .setPositiveButton("Save + WhatsApp") { _, _ ->
                     val message = JSONObject().put("kind", "interview")
-                    for (key in listOf("requirement_id", "company", "role_title", "interview_at"))
+                    for (key in listOf("interview_id", "requirement_id", "company", "role_title", "interview_at"))
                         if (payload.has(key)) message.put(key, payload.getString(key))
                     sendWhatsApp(payload.getString("command_id"), "good_call", message) { storeOutcome(payload, note) }
                 }
@@ -1222,6 +1235,30 @@ class DialerActivity : Activity() {
                     val message = JSONObject().put("kind", "job")
                     openings.getOrNull(choice - 1)?.let { message.put("requirement_id", it.getString("id")) }
                     sendWhatsApp(payload.getString("command_id"), "good_call", message) { storeOutcome(payload, note) }
+                }
+            }
+            .setNegativeButton("Go back") { _, _ -> back() }
+            .setOnCancelListener { back() }
+            .show()
+    }
+
+    // Not interested: one tap for the reason and, when it is about a job, one for the opening they refused.
+    private fun askRefusalReason(payload: JSONObject, note: String, back: () -> Unit) {
+        AlertDialog.Builder(this).setTitle("Why not interested?")
+            .setItems(REFUSAL_REASONS) { _, choice ->
+                val reason = REFUSAL_REASONS[choice]
+                payload.put("refusal_reason", reason)
+                if (reason == "Already got a job" || reason == "Other") storeOutcome(payload, note)
+                else withOpenings { openings ->
+                    if (openings.isEmpty()) storeOutcome(payload, note)
+                    else AlertDialog.Builder(this).setTitle("$reason · which opening?")
+                        .setItems((listOf("No particular opening") + openings.map(::openingLabel)).toTypedArray()) { _, picked ->
+                            openings.getOrNull(picked - 1)?.let { payload.put("requirement_id", it.getString("id")) }
+                            storeOutcome(payload, note)
+                        }
+                        .setNegativeButton("Go back") { _, _ -> back() }
+                        .setOnCancelListener { back() }
+                        .show()
                 }
             }
             .setNegativeButton("Go back") { _, _ -> back() }
@@ -1986,6 +2023,8 @@ class DialerActivity : Activity() {
             Triple("Not interested", "Not Interested", 0xff5b6472), Triple("Not looking for job", "Not Looking for Job", 0xff5b6472),
             Triple("Wrong number", "Wrong Number", 0xff5b6472), Triple("Do not call", "Do Not Call", 0xffa02838),
         )
+        // The same reasons as the CRM (refusals.tsx).
+        private val REFUSAL_REASONS = arrayOf("Salary too low", "Too far", "Shift timing", "Already got a job", "Not the right role", "Other")
         // Shown first when the candidate has a coming interview.
         private val INTERVIEW_ANSWERS = listOf(
             Triple("Interview confirmed", "Interview Confirmed", 0xff0b7a3e),

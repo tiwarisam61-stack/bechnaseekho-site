@@ -1,3 +1,4 @@
+import { RefusalFields } from "@/components/crm/refusals";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -324,6 +325,7 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
                 </label>
               </div>
             )}
+            {outcome === "Not Interested" && <RefusalFields request={request} />}
             <label className="grid gap-1 text-sm">Call notes
               <textarea name="notes" maxLength={1000} rows={3} className="rounded-md border px-2 py-1" />
             </label>

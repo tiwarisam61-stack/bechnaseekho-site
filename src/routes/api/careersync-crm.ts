@@ -161,9 +161,11 @@ export const Route = createFileRoute("/api/careersync-crm")({
           if (operation === "phase3_android_queue_message") {
             const template = candidateMessageTemplates.find((item) => item.id === input.template_id);
             if (input.template_id !== undefined && !template) return reply({ error: "Choose a valid message template." }, 400);
-            // Job details are written by the database from the open requirement, never by the browser.
+            // Job and interview details are written by the database from the saved record, never by the browser.
             phoneActionInput = typeof input.requirement_id === "string"
               ? { id: input.id, channel: input.channel, requirement_id: input.requirement_id }
+              : typeof input.interview_id === "string"
+              ? { id: input.id, channel: input.channel, interview_id: input.interview_id }
               : { id: input.id, channel: input.channel, message_text: template?.text ?? null };
           }
           let rpcInput = input;

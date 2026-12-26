@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CrmLoader } from "@/components/crm/crm-loader";
 import { contactBlockText } from "@/components/crm/calling";
+import { RefusedMatches } from "@/components/crm/refusals";
 import type { crmRequest } from "@/lib/crm-api";
 
 // Pending work, lead requests and matching candidates. The server decides whose leads each person sees.
@@ -201,6 +202,32 @@ export function LeadRequestsNotice({ request }: { request: Request }) {
   </Card>;
 }
 
+// ---------- This week (recruiter dashboard) ----------
+
+type Week = { connected: number; interviews: number; joined: number };
+type Weekly = { to: string; this_week: Week; last_week_so_far: Week; last_week: Week };
+const weekday = new Intl.DateTimeFormat("en-IN", { weekday: "long", timeZone: "Asia/Kolkata" });
+
+export function WeeklyProgress({ request }: { request: Request }) {
+  const { data, error } = useOperation<Weekly>(request, "phase2_weekly_progress");
+  const day = data && weekday.format(new Date(data.to + "T12:00:00+05:30"));
+  return <Card className="mb-5 p-5">
+    <h2 className="text-lg font-bold">This week</h2>
+    <p className="text-sm text-slate-600">{day ? `Monday to ${day}, compared with the same days last week. Only you and your managers see your numbers.` : "Your progress since Monday."}</p>
+    {error ? <p role="alert" className="mt-2 text-sm text-red-700">{error}</p> : !data ? <CrmLoader label="Loading your week…" /> :
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">{([["connected", "Connected calls"], ["interviews", "Interviews booked"], ["joined", "Joined"]] as const).map(([key, label]) => {
+        const now = data.this_week[key], change = now - data.last_week_so_far[key];
+        return <div key={key} className="rounded-lg bg-slate-50 p-4">
+          <p className="text-sm text-slate-600">{label}</p>
+          <p className="text-3xl font-bold tabular-nums">{now}</p>
+          <p className={"text-sm font-medium " + (change > 0 ? "text-emerald-700" : change < 0 ? "text-amber-800" : "text-slate-600")}>
+            {change > 0 ? `${change} more than last week` : change < 0 ? `${-change} fewer than last week` : "Same as last week"}</p>
+          <p className="text-xs text-slate-600">Last week in total: {data.last_week[key]}</p>
+        </div>;
+      })}</div>}
+  </Card>;
+}
+
 // ---------- Matching candidates for an opening (recruiter) ----------
 
 type Match = {
@@ -208,15 +235,17 @@ type Match = {
   place: "any" | "same" | "nearby" | "unknown"; role_fits: boolean; salary_fits?: boolean | null; expected_salary?: string | null; experience?: string | null;
 };
 
-// Puts the job details in a WhatsApp draft on the recruiter's phone; they press Send there themselves.
-function SendJob({ request, id, requirement }: { request: Request; id: string; requirement: string }) {
+// Puts job or interview details in a WhatsApp draft on the recruiter's phone; they press Send there themselves.
+export function SendDetails({ request, id, details, label }: {
+  request: Request; id: string; details: { requirement_id: string } | { interview_id: string }; label: string;
+}) {
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
   const [error, setError] = useState("");
   async function send() {
     setState("busy");
     setError("");
     try {
-      const reply = await request<{ state?: string; reason?: string }>("phase3_android_queue_message", { id, channel: "whatsapp", requirement_id: requirement });
+      const reply = await request<{ state?: string; reason?: string }>("phase3_android_queue_message", { id, channel: "whatsapp", ...details });
       if (reply.state === "queued") { setState("sent"); return; }
       setError(reply.state === "offline" ? "Open CareerSync Dialer on your paired phone first."
         : reply.state === "test_number_required" ? contactBlockText(reply.reason) : "The phone could not receive this message.");
@@ -227,7 +256,7 @@ function SendJob({ request, id, requirement }: { request: Request; id: string; r
   }
   return <>
     <Button type="button" size="sm" variant="outline" disabled={state !== "idle"} onClick={() => void send()}>
-      {state === "sent" ? "Open WhatsApp on your phone" : state === "busy" ? "Sending to phone…" : "Send job on WhatsApp"}</Button>
+      {state === "sent" ? "Open WhatsApp on your phone" : state === "busy" ? "Sending to phone…" : label}</Button>
     {error && <span role="alert" className="w-full text-xs text-red-700">{error}</span>}
   </>;
 }
@@ -250,9 +279,10 @@ export function OpeningMatches({ request, id }: { request: Request; id: string }
       <span>{candidateLink(row)} <span className="text-slate-600">· {[row.city, row.contact_status, row.experience && `Experience ${row.experience}`,
         row.expected_salary && `Expects ${row.expected_salary}`].filter(Boolean).join(" · ") as ReactNode}</span></span>
       <span className="flex flex-wrap items-center gap-1">{tags(row).map(([tone, text]) => <span key={text} className={"rounded-full px-2 py-0.5 text-xs font-medium " + tone}>{text}</span>)}
-        <SendJob request={request} id={row.candidate_id} requirement={id} /></span>
+        <SendDetails request={request} id={row.candidate_id} details={{ requirement_id: id }} label="Send job on WhatsApp" /></span>
     </li>)}</ul>}
     {data.total > data.rows.length && <p className="mt-2 text-xs text-slate-600">Showing the best {data.rows.length}.</p>}
     {note}
+    <RefusedMatches request={request} id={id} />
   </div>;
 }

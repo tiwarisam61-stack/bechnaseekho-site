@@ -7,6 +7,7 @@ import { CrmLoader } from "@/components/crm/crm-loader";
 import { istDay, percent, periods } from "@/components/crm/dialer-report";
 import { downloadCsv } from "@/components/crm/management-insights";
 import { OpeningMatches } from "@/components/crm/recruiter-work";
+import { RefusalReport } from "@/components/crm/refusals";
 
 // Requirements board, joining follow-ups and hiring funnel. The server decides each person's scope.
 
@@ -37,6 +38,7 @@ function useOperation<T>(request: Request, operation: string, input: object, ref
 export type Requirement = {
   id: string; company: string; role_title: string; city?: string; salary?: string; openings: number;
   status: "Open" | "On hold" | "Filled" | "Closed"; notes?: string; created_at: string;
+  interview_address?: string | null; contact_person?: string | null; documents?: string | null;
   interviews: number; selected: number; joined: number; filled?: number; remaining: number;
 };
 type RequirementCandidate = {
@@ -49,7 +51,7 @@ const statusBadge: Record<Requirement["status"], string> = {
   Filled: "bg-blue-50 text-blue-800 ring-blue-200",
   Closed: "bg-slate-100 text-slate-700 ring-slate-200",
 };
-const blank = { company: "", role_title: "", city: "", salary: "", openings: 1, status: "Open" as Requirement["status"], notes: "" };
+const blank = { company: "", role_title: "", city: "", salary: "", openings: 1, status: "Open" as Requirement["status"], notes: "", interview_address: "", contact_person: "", documents: "" };
 
 export function RequirementsBoard({ request, management, recruiter = false }: { request: Request; management: boolean; recruiter?: boolean }) {
   const [refresh, setRefresh] = useState(0);
@@ -101,6 +103,10 @@ export function RequirementsBoard({ request, management, recruiter = false }: { 
                 <p className="text-lg font-semibold">{row.company} · {row.role_title}</p>
                 <p className="text-sm text-slate-600">{[row.city, row.salary && `Salary ${row.salary}`, `Added ${showDay(row.created_at.slice(0, 10))}`].filter(Boolean).join(" · ")}</p>
                 {row.notes && <p className="mt-1 text-sm text-slate-700">{row.notes}</p>}
+                {(row.interview_address || row.contact_person || row.documents) ? <p className="mt-1 text-sm text-slate-700">{[
+                  row.interview_address && `Interview at ${row.interview_address}`, row.contact_person && `Ask for ${row.contact_person}`,
+                  row.documents && `Bring ${row.documents}`].filter(Boolean).join(" · ")}</p>
+                  : management && row.status === "Open" && <p className="mt-1 text-sm text-amber-800">No interview address yet. Use Edit to add it.</p>}
               </div>
               <span className={`rounded-full px-2 py-1 text-xs font-medium ring-1 ${statusBadge[row.status]}`}>{row.status}</span>
             </div>
@@ -126,6 +132,7 @@ export function RequirementsBoard({ request, management, recruiter = false }: { 
             {opened === row.id && (recruiter ? <OpeningMatches request={request} id={row.id} /> : <RequirementCandidates request={request} id={row.id} />)}
           </Card>;
         })}</div>}
+      {!recruiter && <RefusalReport request={request} />}
     </>}
   </>;
 }
@@ -133,7 +140,8 @@ export function RequirementsBoard({ request, management, recruiter = false }: { 
 function RequirementForm({ request, value, onClose, onSaved }: {
   request: Request; value: Partial<Requirement>; onClose: () => void; onSaved: () => void;
 }) {
-  const [form, setForm] = useState({ ...blank, ...value, city: value.city ?? "", salary: value.salary ?? "", notes: value.notes ?? "" });
+  const [form, setForm] = useState({ ...blank, ...value, city: value.city ?? "", salary: value.salary ?? "", notes: value.notes ?? "",
+    interview_address: value.interview_address ?? "", contact_person: value.contact_person ?? "", documents: value.documents ?? "" });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   async function save(event: FormEvent) {
@@ -142,7 +150,8 @@ function RequirementForm({ request, value, onClose, onSaved }: {
     setError("");
     try {
       await request("phase2_requirement_save", { id: value.id, company: form.company, role_title: form.role_title, city: form.city,
-        salary: form.salary, openings: form.openings, status: form.status, notes: form.notes });
+        salary: form.salary, openings: form.openings, status: form.status, notes: form.notes,
+        interview_address: form.interview_address, contact_person: form.contact_person, documents: form.documents });
       onSaved();
     } catch (reason) {
       setError(errorText(reason));
@@ -163,7 +172,11 @@ function RequirementForm({ request, value, onClose, onSaved }: {
           {(["Open", "On hold", "Filled", "Closed"] as const).map((item) => <option key={item}>{item}</option>)}
         </select>
       </label>
-      <label className="grid gap-1 text-sm sm:col-span-3">Notes<Input maxLength={500} placeholder="Qualification, shift, interview location…" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
+      <label className="grid gap-1 text-sm sm:col-span-3">Notes<Input maxLength={500} placeholder="Qualification, shift…" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
+      <p className="text-sm text-slate-600 sm:col-span-3">Sent to the candidate in the interview message on WhatsApp:</p>
+      <label className="grid gap-1 text-sm sm:col-span-3">Interview address<Input maxLength={200} value={form.interview_address} onChange={(event) => setForm({ ...form, interview_address: event.target.value })} /></label>
+      <label className="grid gap-1 text-sm">Contact person<Input maxLength={100} placeholder="Name and number" value={form.contact_person} onChange={(event) => setForm({ ...form, contact_person: event.target.value })} /></label>
+      <label className="grid gap-1 text-sm sm:col-span-2">Documents to bring<Input maxLength={200} placeholder="Aadhaar, PAN, 2 photos, résumé" value={form.documents} onChange={(event) => setForm({ ...form, documents: event.target.value })} /></label>
       <div className="flex gap-2 sm:col-span-3">
         <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save opening"}</Button>
         <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
