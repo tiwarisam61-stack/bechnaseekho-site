@@ -42,6 +42,17 @@ async function setup() {
   return db;
 }
 
+// Runs My day at a fixed noon, so "20 minutes ago" is always the same day whatever time the test runs.
+// The date is in the past: anything still reading the real clock would count nothing and fail the test.
+async function fixClock(db) {
+  await db.exec("create function crm.test_now() returns timestamptz language sql immutable as $$ select '2026-01-15 12:00+05:30'::timestamptz $$");
+  for (const name of ["recruiter_my_day", "recruiter_daily_calling"]) {
+    const { definition } = (await db.query("select pg_get_functiondef(('crm.'||$1||'(text)')::regprocedure) definition", [name])).rows[0];
+    assert.match(definition, /\bnow\(\)|clock_timestamp\(\)/);
+    await db.exec(definition.replace(/\bnow\(\)|clock_timestamp\(\)/g, "crm.test_now()"));
+  }
+}
+
 test("WhatsApp follow-up is queued only for the recruiter's open, unanswered call", async () => {
   const db = await setup();
   try {
@@ -92,6 +103,7 @@ test("WhatsApp follow-up is queued only for the recruiter's open, unanswered cal
 test("My day adds talk time, callbacks and targets; Management sets targets", async () => {
   const db = await setup();
   try {
+    await fixClock(db);
     const call = (actor, op, input) => operation(db, actor, op, input);
     await call("management", "create", { name: "Synthetic Day One", phone: "9000000941" });
     await call("management", "create", { name: "Synthetic Day Two", phone: "9000000942" });
@@ -101,21 +113,19 @@ test("My day adds talk time, callbacks and targets; Management sets targets", as
     }
     // Two dialled calls today: one answered with 95 s of talk in two segments, one unanswered.
     const answered = (await db.query(`insert into crm.dialer_commands(recruiter,candidate_id,claim_id,sim_dialed_at,sim_disconnected_at)
-      values('recruiter',$1,gen_random_uuid(),now()-interval '20 minutes',now()-interval '17 minutes') returning id,claim_id`, [one])).rows[0];
+      values('recruiter',$1,gen_random_uuid(),crm.test_now()-interval '20 minutes',crm.test_now()-interval '17 minutes') returning id,claim_id`, [one])).rows[0];
     await db.query(`insert into crm.dialer_call_telemetry values($1,'ended',jsonb_build_array(
-      jsonb_build_array(now()-interval '19 minutes', now()-interval '18 minutes'),
-      jsonb_build_array(now()-interval '18 minutes'+interval '10 seconds', now()-interval '18 minutes'+interval '45 seconds')))`, [answered.id]);
-    await db.query("insert into crm.call_interactions(id,candidate_id,recruiter_uid,outcome,created_at) values($1,$2,'recruiter','Answered',now()-interval '16 minutes')",
+      jsonb_build_array(crm.test_now()-interval '19 minutes', crm.test_now()-interval '18 minutes'),
+      jsonb_build_array(crm.test_now()-interval '18 minutes'+interval '10 seconds', crm.test_now()-interval '18 minutes'+interval '45 seconds')))`, [answered.id]);
+    await db.query("insert into crm.call_interactions(id,candidate_id,recruiter_uid,outcome,created_at) values($1,$2,'recruiter','Answered',crm.test_now()-interval '16 minutes')",
       [answered.claim_id, one]);
     const missed = (await db.query(`insert into crm.dialer_commands(recruiter,candidate_id,claim_id,sim_dialed_at,sim_disconnected_at)
-      values('recruiter',$1,gen_random_uuid(),now()-interval '10 minutes',now()-interval '9 minutes') returning claim_id`, [two])).rows[0];
-    await db.query("insert into crm.call_interactions(id,candidate_id,recruiter_uid,outcome,created_at) values($1,$2,'recruiter','Not Answered',now()-interval '8 minutes')",
+      values('recruiter',$1,gen_random_uuid(),crm.test_now()-interval '10 minutes',crm.test_now()-interval '9 minutes') returning claim_id`, [two])).rows[0];
+    await db.query("insert into crm.call_interactions(id,candidate_id,recruiter_uid,outcome,created_at) values($1,$2,'recruiter','Not Answered',crm.test_now()-interval '8 minutes')",
       [missed.claim_id, two]);
     // Callbacks today: candidate one was due 25 minutes ago and has been called; candidate two is due later.
-    await db.query("insert into crm.candidate_callbacks values($1, now()-interval '25 minutes', now()-interval '16 minutes')", [one]);
-    // Keep the pending callback inside today's IST day.
-    await db.query(`insert into crm.candidate_callbacks values($1,
-      least(now()+interval '1 hour', ((now() at time zone 'Asia/Kolkata')::date + 1)::timestamp at time zone 'Asia/Kolkata' - interval '1 minute'), null)`, [two]);
+    await db.query("insert into crm.candidate_callbacks values($1, crm.test_now()-interval '25 minutes', crm.test_now()-interval '16 minutes')", [one]);
+    await db.query("insert into crm.candidate_callbacks values($1, crm.test_now()+interval '1 hour', null)", [two]);
 
     const day = await call("recruiter", "phase2_my_day", {});
     assert.equal(day.total_dials, 2);
