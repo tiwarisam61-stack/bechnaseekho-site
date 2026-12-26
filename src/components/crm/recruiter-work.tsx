@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CrmLoader } from "@/components/crm/crm-loader";
+import { contactBlockText } from "@/components/crm/calling";
 import type { crmRequest } from "@/lib/crm-api";
 
 // Pending work, lead requests and matching candidates. The server decides whose leads each person sees.
@@ -207,6 +208,30 @@ type Match = {
   place: "any" | "same" | "nearby" | "unknown"; role_fits: boolean; salary_fits?: boolean | null; expected_salary?: string | null; experience?: string | null;
 };
 
+// Puts the job details in a WhatsApp draft on the recruiter's phone; they press Send there themselves.
+function SendJob({ request, id, requirement }: { request: Request; id: string; requirement: string }) {
+  const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
+  const [error, setError] = useState("");
+  async function send() {
+    setState("busy");
+    setError("");
+    try {
+      const reply = await request<{ state?: string; reason?: string }>("phase3_android_queue_message", { id, channel: "whatsapp", requirement_id: requirement });
+      if (reply.state === "queued") { setState("sent"); return; }
+      setError(reply.state === "offline" ? "Open CareerSync Dialer on your paired phone first."
+        : reply.state === "test_number_required" ? contactBlockText(reply.reason) : "The phone could not receive this message.");
+    } catch {
+      setError("This lead can't be messaged right now. It may have a callback booked, a call in the last 30 minutes, or no calls left today.");
+    }
+    setState("idle");
+  }
+  return <>
+    <Button type="button" size="sm" variant="outline" disabled={state !== "idle"} onClick={() => void send()}>
+      {state === "sent" ? "Open WhatsApp on your phone" : state === "busy" ? "Sending to phone…" : "Send job on WhatsApp"}</Button>
+    {error && <span role="alert" className="w-full text-xs text-red-700">{error}</span>}
+  </>;
+}
+
 export function OpeningMatches({ request, id }: { request: Request; id: string }) {
   const { data, error } = useOperation<{ total: number; no_city: number; rows: Match[] }>(request, "phase2_requirement_matches", JSON.stringify({ id }));
   if (error) return <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>;
@@ -224,7 +249,8 @@ export function OpeningMatches({ request, id }: { request: Request; id: string }
     {data.rows.length > 0 && <ul className="mt-1 divide-y">{data.rows.map((row) => <li key={row.candidate_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
       <span>{candidateLink(row)} <span className="text-slate-600">· {[row.city, row.contact_status, row.experience && `Experience ${row.experience}`,
         row.expected_salary && `Expects ${row.expected_salary}`].filter(Boolean).join(" · ") as ReactNode}</span></span>
-      <span className="flex flex-wrap gap-1">{tags(row).map(([tone, text]) => <span key={text} className={"rounded-full px-2 py-0.5 text-xs font-medium " + tone}>{text}</span>)}</span>
+      <span className="flex flex-wrap items-center gap-1">{tags(row).map(([tone, text]) => <span key={text} className={"rounded-full px-2 py-0.5 text-xs font-medium " + tone}>{text}</span>)}
+        <SendJob request={request} id={row.candidate_id} requirement={id} /></span>
     </li>)}</ul>}
     {data.total > data.rows.length && <p className="mt-2 text-xs text-slate-600">Showing the best {data.rows.length}.</p>}
     {note}

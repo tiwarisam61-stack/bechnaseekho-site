@@ -1755,11 +1755,11 @@ class DialerActivity : Activity() {
             "interested" -> "Interested candidate"
             else -> "Trying again"
         }
-        val profile = listOf("City" to "city", "Experience" to "experience", "Qualification" to "qualification", "Company" to "current_company",
+        val profile = listOf("City" to "city", "Job role" to "preferred_role", "Experience" to "experience", "Qualification" to "qualification", "Company" to "current_company",
             "Current salary" to "current_salary", "Expected salary" to "expected_salary", "Notice period" to "notice_period")
             .mapNotNull { (label, key) -> lead.text(key).takeIf { it.isNotEmpty() }?.let { "$label: $it" } }
         val calls = lead.optInt("calls")
-        return listOf("Why: $reason") + profile + listOfNotNull(
+        return listOfNotNull(lead.text("pinned_note").takeIf { it.isNotEmpty() }?.let { "Pinned: $it" }, "Why: $reason") + profile + listOfNotNull(
             if (calls > 0) "Last call: " + joined(lead.text("last_outcome"), at("last_call_at"),
                 if (calls == 1) "1 call so far" else "$calls calls so far") else null,
             lead.text("last_note").takeIf { it.isNotEmpty() }?.let { "Last note: $it" })

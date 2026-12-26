@@ -64,8 +64,8 @@ The script on the call screen has a button for each language the CRM sends: Engl
 - **Today's callbacks and interviews.** The list comes from `phase2_recruiter_today`. **Call** asks for that one lead (`phase3_android_call_lead`), with the same checks, script and details as power dialing. The button is hidden while power dialing is running.
 - **Report a problem.** Sends a note with the app version, phone model and whether CareerSync is the default Phone app. Management sees it on the CRM's Dialer report page. A phone that is signed in but not paired can report too.
 - **Update notice.** The app reads `/dialer/version.json` from the CRM address at most once an hour and offers a newer version. To publish one, put both files in the web package's `public/dialer` folder and deploy:
-  - `CareerSync-Dialer-<version>.apk`, signed with the same key as before (Android refuses any other)
-  - `version.json`: `{"versionCode": 30, "versionName": "0.30", "file": "CareerSync-Dialer-0.30.apk"}`
+  - `CareerSync-Dialer-<version>.apk`, signed with the same key as before (Android refuses any other). On this workstation set `ANDROID_USER_HOME` to `work/android-build-tools/android-user/.android` before building, and check the SHA-256 with `apksigner verify --print-certs`: it must start with `ba9045f3`
+  - `version.json`: `{"versionCode": 31, "versionName": "0.31", "file": "CareerSync-Dialer-0.31.apk"}`
 
   Later web packages must keep this folder. The files are public, so never put anything secret in the app.
 

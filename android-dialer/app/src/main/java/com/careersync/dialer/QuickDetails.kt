@@ -8,14 +8,16 @@ import android.widget.EditText
 import org.json.JSONObject
 
 /**
- * Salary, experience and notice period saved with a tap during or just after a call. The change is kept on
+ * City, job role, salary, experience and notice period saved with a tap during or just after a call. The change is kept on
  * the phone until the CRM answers, together with the call telemetry (phase3_android_call_details).
  */
 internal object QuickDetails {
-    val FIELDS = listOf("experience" to "Experience", "current_salary" to "Current salary",
+    val FIELDS = listOf("city" to "City", "preferred_role" to "Job role", "experience" to "Experience", "current_salary" to "Current salary",
         "expected_salary" to "Expected salary", "notice_period" to "Notice period")
     private val SALARIES = listOf(10, 12, 15, 18, 20, 25, 30, 40).map { "₹$it,000 a month" }
     private val CHOICES = mapOf(
+        "city" to listOf("Noida", "Greater Noida", "Delhi", "Gurgaon", "Ghaziabad", "Faridabad", "Mumbai", "Thane"),
+        "preferred_role" to listOf("Customer Support", "Telesales", "Sales Executive", "Back Office", "Team Leader"),
         "experience" to listOf("Fresher", "6 months", "1 year", "2 years", "3 years", "4 years", "5+ years"),
         "current_salary" to listOf("Not working") + SALARIES,
         "expected_salary" to SALARIES,

@@ -36,6 +36,7 @@ import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead } from "@/components/crm/recruiter-work";
+import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
 import { downloadCsv, RecruiterScorecard, SourcePerformance, UntouchedLeads } from "@/components/crm/management-insights";
 import { Button } from "@/components/ui/button";
@@ -79,6 +80,8 @@ type CandidateDetail = Candidate & {
   deletable?: boolean;
   fields: Record<string, string>;
   contacts: { kind: string; value: string }[];
+  call_number?: string | null;
+  pinned_note?: PinnedNoteValue | null;
   sources?: { kind: string; created_at: string }[];
   assignments: {
     id: number;
@@ -2232,6 +2235,10 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
           </Sheet>
         )}
         <div className={showSidebar ? "min-w-0 lg:col-start-2 lg:row-start-2" : "min-w-0"}>
+            {callingPilot && person.role !== "marketing" &&
+              <PinnedNote key={"note" + id} request={request} id={id} note={row.pinned_note} onSaved={state.reload} />}
+            {callingPilot && person.role === "recruiter" &&
+              <MissingDetails key={"missing" + id} request={request} id={id} fields={row.fields} onSaved={state.reload} />}
             {hostedStaging && person.role !== "marketing" &&
               <CandidatePortalPanel key={id} id={id} request={request} />}
       <div className="grid items-start gap-4 xl:grid-cols-2">
@@ -2261,18 +2268,12 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
             </div>
           </div>
           <div className="p-5">
-            {row.contacts.length ? <dl className="grid gap-2">
-              {row.contacts.map((contact) => {
-                const ContactIcon = contact.kind === "phone" ? Phone : Mail;
-                return <div key={contact.value} className="flex min-w-0 items-center gap-3 rounded-lg bg-slate-50 px-3 py-2">
-                  <ContactIcon aria-hidden="true" className="size-4 shrink-0 text-slate-500" />
-                  <div className="min-w-0">
-                    <dt className="text-xs text-slate-600">{contact.kind === "phone" ? "Mobile" : "Email"}</dt>
-                    <dd className="break-words text-sm font-medium text-slate-950">{contact.value}</dd>
-                  </div>
-                </div>;
-              })}
-            </dl> : <p className="text-sm text-slate-600">No contact details recorded.</p>}
+            <LeadContacts key={"contacts" + id} request={request} id={id} contacts={row.contacts} callNumber={row.call_number}
+              editable={callingPilot && person.role !== "marketing" && row.restriction !== "Do Not Call"}
+              wrongNumber={row.contact_status === "Wrong Number"} onSaved={() => {
+                state.reload();
+                setCommentRevision((revision) => revision + 1);
+              }} />
             {profileFields.length > 0 && <dl className="mt-4 grid gap-x-5 gap-y-3 border-t border-slate-200 pt-4 text-sm sm:grid-cols-2">
               {profileFields.map(([key, value]) => <div key={key} className="min-w-0">
                 <dt className="capitalize text-slate-600">{key.replaceAll("_", " ")}</dt>

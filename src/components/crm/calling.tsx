@@ -20,7 +20,7 @@ export function contactBlockText(reason?: string) {
   switch (reason) {
     case "no_phone": return "This lead has no mobile number, so it can't be called or messaged.";
     case "invalid_phone": return "This lead's mobile number isn't a valid 10-digit Indian number. It needs to be corrected before calling or messaging.";
-    case "multiple_phones": return "This lead has more than one mobile number. Keep only the number to use before calling or messaging.";
+    case "multiple_phones": return "This lead has more than one mobile number. Open the lead and choose 'Use for calls' on the right one.";
     case "live_off": return "Live calling and messaging are switched off on staging. Only approved test numbers can be used right now.";
     case "channel_not_allowed": return "This lead can't be contacted this way.";
     default: return "This lead can't be called or messaged from the CRM right now.";
