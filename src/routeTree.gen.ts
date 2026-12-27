@@ -45,6 +45,7 @@ import { Route as CareersyncNotificationsRouteImport } from './routes/careersync
 import { Route as CareersyncVerifiedRecruitersRouteImport } from './routes/careersync.verified-recruiters'
 import { Route as CrmSplatRouteImport } from './routes/crm.$'
 import { Route as ApiPublicReportErrorRouteImport } from './routes/api/public/report-error'
+import { Route as ApiPublicWhatsappRouteImport } from './routes/api/public/whatsapp'
 import { Route as CareersyncAcademyCoursesCourseIdRouteImport } from './routes/careersync-academy.courses.$courseId'
 import { Route as CareersyncBlogsSlugRouteImport } from './routes/careersync.blogs.$slug'
 import { Route as CareersyncAcademyCoursesCourseIdIndexRouteImport } from './routes/careersync-academy.courses.$courseId.index'
@@ -232,6 +233,11 @@ const ApiPublicReportErrorRoute = ApiPublicReportErrorRouteImport.update({
   path: '/api/public/report-error',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicWhatsappRoute = ApiPublicWhatsappRouteImport.update({
+  id: '/api/public/whatsapp',
+  path: '/api/public/whatsapp',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CareersyncAcademyCoursesCourseIdRoute =
   CareersyncAcademyCoursesCourseIdRouteImport.update({
     id: '/courses/$courseId',
@@ -293,6 +299,7 @@ export interface FileRoutesByFullPath {
   '/crm/$': typeof CrmSplatRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
+  '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/careersync-academy/courses/$courseId': typeof CareersyncAcademyCoursesCourseIdRouteWithChildren
   '/careersync/blogs/$slug': typeof CareersyncBlogsSlugRoute
   '/careersync-academy/courses/$courseId/$unitId': typeof CareersyncAcademyCoursesCourseIdUnitIdRoute
@@ -334,6 +341,7 @@ export interface FileRoutesByTo {
   '/crm/$': typeof CrmSplatRoute
   '/careersync-academy': typeof CareersyncAcademyIndexRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
+  '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/careersync/blogs/$slug': typeof CareersyncBlogsSlugRoute
   '/careersync-academy/courses/$courseId/$unitId': typeof CareersyncAcademyCoursesCourseIdUnitIdRoute
   '/careersync-academy/courses/$courseId': typeof CareersyncAcademyCoursesCourseIdIndexRoute
@@ -376,6 +384,7 @@ export interface FileRoutesById {
   '/crm/$': typeof CrmSplatRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
+  '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/careersync-academy/courses/$courseId': typeof CareersyncAcademyCoursesCourseIdRouteWithChildren
   '/careersync/blogs/$slug': typeof CareersyncBlogsSlugRoute
   '/careersync-academy/courses/$courseId/$unitId': typeof CareersyncAcademyCoursesCourseIdUnitIdRoute
@@ -420,6 +429,7 @@ export interface FileRouteTypes {
     | '/crm/$'
     | '/careersync-academy/'
     | '/api/public/report-error'
+    | '/api/public/whatsapp'
     | '/careersync-academy/courses/$courseId'
     | '/careersync/blogs/$slug'
     | '/careersync-academy/courses/$courseId/$unitId'
@@ -461,6 +471,7 @@ export interface FileRouteTypes {
     | '/crm/$'
     | '/careersync-academy'
     | '/api/public/report-error'
+    | '/api/public/whatsapp'
     | '/careersync/blogs/$slug'
     | '/careersync-academy/courses/$courseId/$unitId'
     | '/careersync-academy/courses/$courseId'
@@ -502,6 +513,7 @@ export interface FileRouteTypes {
     | '/crm/$'
     | '/careersync-academy/'
     | '/api/public/report-error'
+    | '/api/public/whatsapp'
     | '/careersync-academy/courses/$courseId'
     | '/careersync/blogs/$slug'
     | '/careersync-academy/courses/$courseId/$unitId'
@@ -537,6 +549,7 @@ export interface RootRouteChildren {
   ApiMockInterviewAiRoute: typeof ApiMockInterviewAiRoute
   ApiTtsRoute: typeof ApiTtsRoute
   ApiPublicReportErrorRoute: typeof ApiPublicReportErrorRoute
+  ApiPublicWhatsappRoute: typeof ApiPublicWhatsappRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -793,6 +806,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicReportErrorRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/whatsapp': {
+      id: '/api/public/whatsapp'
+      path: '/api/public/whatsapp'
+      fullPath: '/api/public/whatsapp'
+      preLoaderRoute: typeof ApiPublicWhatsappRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/careersync-academy/courses/$courseId': {
       id: '/careersync-academy/courses/$courseId'
       path: '/courses/$courseId'
@@ -929,6 +949,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMockInterviewAiRoute: ApiMockInterviewAiRoute,
   ApiTtsRoute: ApiTtsRoute,
   ApiPublicReportErrorRoute: ApiPublicReportErrorRoute,
+  ApiPublicWhatsappRoute: ApiPublicWhatsappRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

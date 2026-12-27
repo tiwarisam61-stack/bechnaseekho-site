@@ -347,6 +347,10 @@ export type Database = {
         Args: { actor_uid: string; operation: string; input?: Json }
         Returns: Json
       }
+      careersync_whatsapp: {
+        Args: { action: string; input: Json }
+        Returns: Json
+      }
       careersync_portal_lookup_contacts: {
         Args: { actor_uid: string; candidate_id: string }
         Returns: Json

@@ -156,6 +156,12 @@ export const Route = createFileRoute("/api/careersync-crm")({
             if (typeof destination === "string" && processManagers.has(destination))
               return reply({ error: "Select a Team Leader with assignment access." }, 403);
           }
+          if (operation === "phase2_whatsapp_send") {
+            const { sendWhatsApp } = await import("@/lib/crm-whatsapp.server");
+            const result = await sendWhatsApp(actor.uid, input, (action, values) =>
+              supabaseAdmin.rpc("careersync_whatsapp", { action, input: values as never }));
+            return reply(result.body, result.status);
+          }
           const queuesPhoneAction = operation === "phase3_android_queue" || operation === "phase3_android_queue_message";
           let phoneActionInput = input;
           if (operation === "phase3_android_queue_message") {
@@ -216,6 +222,11 @@ export const Route = createFileRoute("/api/careersync-crm")({
             const notification = queue?.push_token && queue.expires_at && dialerPush
               ? await dialerPush.sendStagingDialerWake(queue.push_token, queue.expires_at) : undefined;
             return reply({ state: queue?.state, notification });
+          }
+          if ((operation === "phase2_whatsapp" || operation === "phase2_whatsapp_settings") &&
+              data && typeof data === "object" && !Array.isArray(data)) {
+            const { whatsAppConfigured } = await import("@/lib/crm-whatsapp.server");
+            return reply({ ...data, connected: whatsAppConfigured() });
           }
           if (operation === "phase3_android_status" && data && typeof data === "object" && !Array.isArray(data)) {
             return reply({ ...data, push_registered: data.push_registered === true && dialerPush?.stagingDialerPushConfigured() === true });

@@ -37,6 +37,7 @@ import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
 import { RefusalFields } from "@/components/crm/refusals";
+import { WhatsAppBox, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
 import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
@@ -946,6 +947,7 @@ function Overview({ request, role }: { request: Request; role: Session["role"] }
       {callingPilot && role === "management" && <LeadRequestsNotice request={request} />}
       {stagingHandoffs && role === "management" && <FounderTeam request={request} />}
       {callingPilot && role === "management" && <StagingTestNumberApproval request={request} />}
+      {callingPilot && role === "recruiter" && <WhatsAppReplies request={request} />}
       {callingPilot && role === "recruiter" && <RecruiterToday request={request} />}
       {callingPilot && role === "recruiter" && <WeeklyProgress request={request} />}
       {callingPilot && role === "recruiter" && <TodayCalling request={request} />}
@@ -2398,6 +2400,7 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
         </Card>}
         {callingPilot && person.role !== "marketing" && <CandidateInterviews key={id + ":" + interviewsRevision} request={request} id={id}
           canConfirm={lead(person)} canMessage={person.role === "recruiter"} />}
+        {callingPilot && person.role !== "marketing" && <WhatsAppBox key={"whatsapp:" + id + ":" + interviewsRevision} request={request} id={id} />}
         <Card className="p-5">
           <h2 className="font-bold">Job applications</h2>
           {row.applications.length
@@ -3801,6 +3804,7 @@ function Settings({ request }: { request: Request }) {
   return (
     <>
       <Title title="Settings & Audit" />
+      {callingPilot && <WhatsAppSettings request={request} />}
       {canEditNames && (
         <AccessRequests
           request={request}
