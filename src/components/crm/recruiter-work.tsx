@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { CrmLoader } from "@/components/crm/crm-loader";
 import { contactBlockText } from "@/components/crm/calling";
 import { RefusedMatches } from "@/components/crm/refusals";
+import { NoShowCheck } from "@/components/crm/selected";
 import type { crmRequest } from "@/lib/crm-api";
 
 // Pending work, lead requests and matching candidates. The server decides whose leads each person sees.
@@ -32,14 +34,45 @@ const candidateLink = (row: { candidate_id: string; candidate_name: string; cand
 
 type PendingRow = {
   candidate_id: string; candidate_code?: string; candidate_name: string; city?: string | null; last_call?: string | null;
-  company?: string | null; role_title?: string | null; interview_at?: string | null;
+  company?: string | null; role_title?: string | null; interview_at?: string | null; interview_id?: string | null; no_shows?: number;
 };
 type Pending = Record<"interested" | "callback" | "missed", { total: number; rows: PendingRow[] }>;
 const pendingSections = [
   ["interested", "Interested, but no interview booked", "Call them and book an interview."],
   ["callback", "Asked for a callback, but no time set", "Call them, or set a callback time."],
-  ["missed", "Missed the interview, and not booked again", "Ask what happened and book a new time."],
+  ["missed", "Missed the interview, and not booked again", "Call the same or next day, ask what happened and book a new time."],
 ] as const;
+
+// A new time for a missed interview; the new time and address can then go to the candidate on WhatsApp.
+function Rebook({ request, row }: { request: Request; row: PendingRow }) {
+  const [state, setState] = useState<"closed" | "open" | "busy" | "booked">("closed");
+  const [error, setError] = useState("");
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const interview_at = new FormData(event.currentTarget).get("interview_at");
+    setState("busy");
+    setError("");
+    try {
+      await request("phase2_interview_schedule", { id: row.candidate_id, interview_id: row.interview_id, company: row.company, role_title: row.role_title, interview_at });
+      setState("booked");
+    } catch (reason) {
+      setError(errorText(reason));
+      setState("open");
+    }
+  }
+  if (!row.interview_id) return null;
+  if (state === "booked") return <div className="flex w-full flex-wrap items-center gap-2"><span className="font-medium text-emerald-800">Booked again.</span>
+    <SendDetails request={request} id={row.candidate_id} details={{ interview_id: row.interview_id }} label="Send new time on WhatsApp" /></div>;
+  if (state === "closed") return <Button type="button" size="sm" variant="outline" onClick={() => setState("open")}>Book again</Button>;
+  return <form className="grid w-full gap-2 rounded-lg bg-slate-50 p-3 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
+    <label className="grid gap-1">New date and time (IST)
+      <Input type="datetime-local" name="interview_at" required min={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 16)} /></label>
+    <NoShowCheck count={row.no_shows} />
+    <div className="flex items-end gap-2 sm:col-span-2"><Button type="submit" size="sm" disabled={state === "busy"}>{state === "busy" ? "Saving…" : "Save new time"}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={state === "busy"} onClick={() => setState("closed")}>Cancel</Button></div>
+    {error && <p role="alert" className="text-red-700 sm:col-span-2">{error}</p>}
+  </form>;
+}
 
 export function PendingWork({ request }: { request: Request }) {
   const { data, error, load } = useOperation<Pending>(request, "phase2_pending_work");
@@ -58,12 +91,14 @@ export function PendingWork({ request }: { request: Request }) {
         {data[key].rows.length ? <>
           <p className="text-sm text-slate-600">{hint}</p>
           <ul className="mt-2 divide-y">{data[key].rows.map((row) => <li key={row.candidate_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-            <span>{candidateLink(row)}</span>
+            <span>{candidateLink(row)}{(row.no_shows ?? 0) >= 2 &&
+              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">Missed {row.no_shows} interviews</span>}</span>
             <span className="text-slate-600">{[
               row.city,
               key === "missed" && row.interview_at ? `${row.company} · ${showTime(row.interview_at)}` : "",
               row.last_call ? `Last call ${showTime(row.last_call)}` : "",
             ].filter(Boolean).join(" · ")}</span>
+            {key === "missed" && <Rebook request={request} row={row} />}
           </li>)}</ul>
           {data[key].total > data[key].rows.length && <p className="mt-2 text-xs text-slate-600">Showing the latest {data[key].rows.length}.</p>}
         </> : <p className="mt-1 text-sm text-slate-600">Nothing pending here.</p>}

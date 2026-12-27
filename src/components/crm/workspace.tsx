@@ -37,6 +37,7 @@ import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
 import { RefusalFields } from "@/components/crm/refusals";
+import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
 import { downloadCsv, RecruiterScorecard, SourcePerformance, UntouchedLeads } from "@/components/crm/management-insights";
@@ -410,7 +411,7 @@ function CrmEmployeeWorkspace({
     ...(callingPilot && person.role === "management" ? ([["/crm/lead-sources", "Lead sources", PieChart]] as const) : []),
     ...(callingPilot && (lead(person) || person.role === "recruiter") ? ([["/crm/requirements", "Requirements", ClipboardList]] as const) : []),
     ...(callingPilot && lead(person) ? ([["/crm/hiring-funnel", "Hiring funnel", Filter]] as const) : []),
-    ...(callingPilot && (lead(person) || person.role === "recruiter") ? ([["/crm/joining-followups", "Joining follow-ups", CalendarCheck]] as const) : []),
+    ...(callingPilot && (lead(person) || person.role === "recruiter") ? ([["/crm/selected", "Selected candidates", UserRoundCheck], ["/crm/joining-followups", "Joining follow-ups", CalendarCheck]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/hiring-groups", "Hiring Groups", Users]] as const) : []),
     ...(hostedStaging && lead(person) ? ([["/crm/rejected-leads", "Rejected leads", History]] as const) : []),
   ] as const;
@@ -434,6 +435,8 @@ function CrmEmployeeWorkspace({
     content = <HiringFunnel request={request} />;
   else if (callingPilot && (lead(person) || person.role === "recruiter") && path === "/crm/joining-followups")
     content = <JoiningFollowups request={request} />;
+  else if (callingPilot && (lead(person) || person.role === "recruiter") && path === "/crm/selected")
+    content = <SelectedCandidates request={request} recruiter={person.role === "recruiter"} />;
   else if (callingPilot && person.role === "management" && path === "/crm/lead-sources")
     content = <SourcePerformance request={request} />;
   else if (hostedStaging && lead(person) && path === "/crm/hiring-groups")
@@ -826,8 +829,11 @@ function RealTimePanel({ request }: { request: Request }) {
 type TodayEntry = {
   id?: string; candidate_id: string; candidate_code: string; candidate_name: string;
   scheduled_at?: string; interview_at?: string; company?: string; role_title?: string; confirmation?: string | null;
+  expected_on?: string | null; no_shows?: number;
 };
-type TodayPanel = { day: string; callbacks: TodayEntry[]; interviews: TodayEntry[]; outcomes_due: TodayEntry[] };
+type TodayPanel = { day: string; callbacks: TodayEntry[]; interviews: TodayEntry[]; outcomes_due: TodayEntry[];
+  joinings_due?: TodayEntry[]; no_shows_due?: TodayEntry[] };
+const joiningDay = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: callbackTimeZone });
 const todayTime = new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: callbackTimeZone });
 
 // The recruiter's day at a glance: today's callbacks, today's interviews and interviews waiting for an outcome,
@@ -869,6 +875,13 @@ function RecruiterToday({ request }: { request: Request }) {
           {row.interview_at && interviewTime.format(new Date(row.interview_at))} · {row.company}
           <span className="ml-1 text-xs text-amber-900">Open to record the outcome</span></>,
           data.outcomes_due.length ? "bg-amber-50 ring-1 ring-amber-200" : "bg-slate-50")}
+        {Boolean(data.joinings_due?.length) && section("Selected: call about joining", data.joinings_due!, "", (row) => <>
+          {row.company} · {row.expected_on ? <>Joining {joiningDay.format(new Date(row.expected_on + "T12:00:00+05:30"))}</> : "No joining date yet"}
+          <a className="ml-2 text-xs text-blue-700 underline" href="/crm/selected">Update</a></>, "bg-emerald-50 ring-1 ring-emerald-200")}
+        {Boolean(data.no_shows_due?.length) && section("Missed the interview: call back", data.no_shows_due!, "", (row) => <>
+          {row.interview_at && interviewTime.format(new Date(row.interview_at))} · {row.company}
+          {(row.no_shows ?? 0) >= 2 && <span className="ml-1 text-xs font-medium text-amber-900">Missed {row.no_shows} interviews</span>}
+          <a className="ml-2 text-xs text-blue-700 underline" href="/crm/pending-work">Book again</a></>, "bg-amber-50 ring-1 ring-amber-200")}
       </div>
     )}
   </Card>;
@@ -2492,6 +2505,8 @@ type InterviewRow = {
   outcome_note?: string | null;
   outcome_by?: string | null;
   confirmation?: string | null;
+  joining?: JoiningPlanData | null;
+  no_shows?: number;
 };
 type InterviewOutcome = "Selected" | "Rejected" | "No-show";
 const interviewOutcomes: InterviewOutcome[] = ["Selected", "Rejected", "No-show"];
@@ -2860,6 +2875,7 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
           <Input value={role} maxLength={120} required disabled={saving} onChange={(event) => setRole(event.target.value)} />
         </label>
         </>}
+        {open && <CandidateNoShowCheck request={request} id={id} />}
         {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
         <Button type="submit" className="bg-emerald-600 text-white hover:bg-emerald-700" disabled={!canSave || saving}>
           {saving ? "Scheduling…" : "Schedule interview"}
@@ -2962,6 +2978,7 @@ function CandidateInterviews({ request, id, canConfirm, canMessage }: { request:
         <Input type="datetime-local" name="interview_at" min={`${now.day}T${now.time}`} required
           defaultValue={initial ? `${initial.day}T${initial.time}` : undefined} />
       </label>
+      <NoShowCheck count={state.data?.[0]?.no_shows} />
       <Button className="self-end" type="submit" disabled={busy}>Save interview</Button>
     </form>}
     {state.pending ? message("Loading interviews…") : state.error ? message(state.error) : state.data?.length ? (
@@ -2981,6 +2998,7 @@ function CandidateInterviews({ request, id, canConfirm, canMessage }: { request:
               ) : <span className="w-fit rounded-full px-2 py-1 text-xs font-medium bg-amber-50 text-amber-900 ring-1 ring-amber-200">Awaiting outcome</span>)}
               {new Date(row.interview_at).getTime() <= Date.now() &&
                 <InterviewOutcomeForm request={request} row={row} onSaved={() => { setFeedback("Interview outcome saved."); state.reload(); }} />}
+              {row.outcome === "Selected" && <JoiningPlan request={request} interviewId={row.id} plan={row.joining} onSaved={state.reload} />}
               <Button className="w-fit" type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
                 setEditing(row);
                 setScheduleOpen(true);
