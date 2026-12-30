@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -14,7 +15,8 @@ const selectStyle = "h-10 rounded-md border border-slate-300 bg-white px-3 text-
 
 type Choice = { key: string; language: "en" | "hi"; label: string; subject_id: string; preview: string };
 type Message = { id: string; direction: "in" | "out"; body: string; status: string; error?: string | null; sent_by?: string | null; created_at: string };
-type View = { enabled: boolean; connected: boolean; blocked: string | null; window_open: boolean; agreed: boolean; choices: Choice[]; messages: Message[] };
+type View = { enabled: boolean; connected: boolean; blocked: string | null; window_open: boolean; agreed: boolean; choices: Choice[];
+  templates?: { key: string; label: string; approved: boolean }[]; messages: Message[] };
 type SendReply = { state: "sent" | "blocked" | "failed" | "unconfirmed"; reason?: string; error?: string };
 
 const blockText: Record<string, string> = {
@@ -27,6 +29,12 @@ const blockText: Record<string, string> = {
   window: "They haven't written in the last 24 hours, so only a template can be sent.",
   duplicate: "This message was already sent in the last 12 hours.",
   daily: "This candidate already got 4 messages today. Try again tomorrow.",
+};
+const templateNeeds: Record<string, string> = {
+  interview_details: "Needs an upcoming interview.",
+  interview_reminder: "Needs an upcoming interview.",
+  interview_missed: "Needs a last interview marked No-show.",
+  joining_reminder: "Needs a saved joining date.",
 };
 const statusText: Record<string, string> = { sending: "Not confirmed yet", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" };
 
@@ -75,6 +83,7 @@ export function WhatsAppBox({ request, id, dialog = false }: { request: Request;
   const languages = new Set(view.choices.map((item) => item.language));
   const language = languages.has(chosen) ? chosen : view.choices[0]?.language;
   const options = view.choices.filter((choice) => choice.language === language);
+  const locked = (view.templates ?? []).filter((item) => !view.choices.some((other) => other.key === item.key));
   const choice = options.find((item) => item.key + item.subject_id === picked);
   async function send(input: Record<string, unknown>) {
     if (busy) return;
@@ -124,7 +133,14 @@ export function WhatsAppBox({ request, id, dialog = false }: { request: Request;
           <Button type="button" className="w-fit bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy || !(view.agreed || agreed)}
             onClick={() => void send({ key: choice.key, language: choice.language, subject_id: choice.subject_id })}>{busy ? "Sending…" : "Send on WhatsApp"}</Button>
         </>}
-      </div> : !view.window_open && <p className="text-sm text-slate-600">No message can be sent right now. Approved messages appear here once an interview is booked or missed, or a joining date is saved. You can also reply for 24 hours after the candidate writes.</p>}
+      </div> : !view.window_open && <p className="text-sm text-slate-600">No message can be sent right now. You can also reply for 24 hours after the candidate writes.</p>}
+      {locked.length > 0 && <ul className="divide-y rounded-lg border bg-slate-50 text-sm" aria-label="Messages that can't be sent yet">
+        {locked.map((item) => <li key={item.key} className="flex items-start gap-2 p-3">
+          <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-slate-500" />
+          <span className="min-w-0"><span className="font-medium text-slate-800">{item.label}</span>
+            <span className="block text-slate-600">{[!item.approved && "Waiting for WhatsApp's approval.", templateNeeds[item.key]].filter(Boolean).join(" ")}</span></span>
+        </li>)}
+      </ul>}
       {view.window_open && <form className="flex flex-wrap gap-2" onSubmit={(event: FormEvent) => { event.preventDefault(); if (text.trim()) void send({ text: text.trim() }); }}>
         <Input aria-label="Reply" className="min-w-56 flex-1" maxLength={1000} placeholder="Reply to the candidate" value={text} disabled={busy} onChange={(event) => setText(event.target.value)} />
         <Button type="submit" variant="outline" disabled={busy || !text.trim() || !(view.agreed || agreed)}>Send reply</Button>

@@ -98,6 +98,14 @@ test("WhatsApp: who may send what, consent, STOP, replies and the monthly limit"
     assert.deepEqual((await call("recruiter", "phase2_whatsapp", { id })).choices.map((c) => c.key + ":" + c.language), ["interview_details:en", "interview_reminder:en"]);
     await assert.rejects(send({ language: "hi" }), { code: "22023" });
 
+    // Templates that can't be sent are still listed, with whether Meta has approved them.
+    await db.exec(await migration("20261227010000_local_whatsapp_locked_templates.sql"));
+    const listed = async () => (await call("recruiter", "phase2_whatsapp", { id })).templates.map((t) => t.key + ":" + t.approved);
+    assert.deepEqual(await listed(), ["interview_details:true", "interview_reminder:true", "interview_missed:true", "joining_reminder:true"]);
+    await db.exec("update crm.whatsapp_templates set active=false where language='en' and key='joining_reminder'");
+    assert.equal((await listed())[3], "joining_reminder:false");
+    await db.exec("update crm.whatsapp_templates set active=true where language='en' and key='joining_reminder'");
+
     // Three templates are registered under new names, as Utility.
     await db.exec(await migration("20261227009800_local_whatsapp_utility_template_names.sql"));
     assert.deepEqual((await db.query("select meta_name from crm.whatsapp_templates where active order by 1")).rows.map((row) => row.meta_name),
