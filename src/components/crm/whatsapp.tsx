@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { crmRequest } from "@/lib/crm-api";
 
@@ -29,7 +30,26 @@ const blockText: Record<string, string> = {
 };
 const statusText: Record<string, string> = { sending: "Not confirmed yet", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" };
 
-export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
+// Green, with WhatsApp's logo: the shared Business number. The plain "WhatsApp" button beside it is the recruiter's own phone.
+export function WhatsAppButton({ request, id, onClosed }: { request: Request; id: string; onClosed: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) onClosed(); }}>
+    <DialogTrigger asChild>
+      <Button type="button" className="ml-2 bg-[#25D366] text-slate-950 hover:bg-[#1fb857]" title="Message from the company's WhatsApp number">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-5"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>
+        CRM WhatsApp</Button>
+    </DialogTrigger>
+    <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogHeader>
+        <DialogTitle>CRM WhatsApp</DialogTitle>
+        <DialogDescription>Sent from the company's WhatsApp number, not from your phone.</DialogDescription>
+      </DialogHeader>
+      <WhatsAppBox request={request} id={id} dialog />
+    </DialogContent>
+  </Dialog>;
+}
+
+export function WhatsAppBox({ request, id, dialog = false }: { request: Request; id: string; dialog?: boolean }) {
   const [view, setView] = useState<View>();
   const [picked, setPicked] = useState("");
   const [chosen, setLanguage] = useState<"en" | "hi">("en");
@@ -38,7 +58,9 @@ export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const load = useCallback(() => request<View>("phase2_whatsapp", { id }).then(setView).catch(() => {}), [request, id]);
+  const [loadError, setLoadError] = useState("");
+  const load = useCallback(() => request<View>("phase2_whatsapp", { id }).then((next) => { setView(next); setLoadError(""); })
+    .catch((reason) => setLoadError(errorText(reason))), [request, id]);
   const live = Boolean(view?.enabled && view.connected);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -46,7 +68,8 @@ export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 30_000);
     return () => window.clearInterval(timer);
   }, [live, load]);
-  if (!view || (!live && !view.messages.length)) return null;
+  if (dialog && !view) return <p role="status" className={"text-sm " + (loadError ? "text-red-700" : "text-slate-600")}>{loadError || "Loading…"}</p>;
+  if (!view || (!dialog && !live && !view.messages.length)) return null;
 
   // Only languages approved by Meta are offered.
   const languages = new Set(view.choices.map((item) => item.language));
@@ -71,8 +94,9 @@ export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
     }
   }
   const blocked = !view.connected ? blockText.off : view.blocked && blockText[view.blocked];
-  return <Card className="p-5">
-    <h2 className="font-bold">WhatsApp</h2>
+  const Box = dialog ? "div" : Card;
+  return <Box className={dialog ? "min-w-0" : "p-5"}>
+    {!dialog && <h2 className="font-bold">CRM WhatsApp</h2>}
     {view.messages.length > 0 && <ul className="mt-3 grid max-h-96 gap-2 overflow-y-auto" aria-label="WhatsApp messages">
       {view.messages.map((message) => <li key={message.id} className={"max-w-[85%] rounded-lg p-3 text-sm " +
         (message.direction === "in" ? "justify-self-start bg-slate-100" : "justify-self-end bg-emerald-50")}>
@@ -100,7 +124,7 @@ export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
           <Button type="button" className="w-fit bg-emerald-600 text-white hover:bg-emerald-700" disabled={busy || !(view.agreed || agreed)}
             onClick={() => void send({ key: choice.key, language: choice.language, subject_id: choice.subject_id })}>{busy ? "Sending…" : "Send on WhatsApp"}</Button>
         </>}
-      </div> : !view.window_open && <p className="text-sm text-slate-600">Messages appear here once an interview is booked or missed, or a joining date is saved.</p>}
+      </div> : !view.window_open && <p className="text-sm text-slate-600">No message can be sent right now. Approved messages appear here once an interview is booked or missed, or a joining date is saved. You can also reply for 24 hours after the candidate writes.</p>}
       {view.window_open && <form className="flex flex-wrap gap-2" onSubmit={(event: FormEvent) => { event.preventDefault(); if (text.trim()) void send({ text: text.trim() }); }}>
         <Input aria-label="Reply" className="min-w-56 flex-1" maxLength={1000} placeholder="Reply to the candidate" value={text} disabled={busy} onChange={(event) => setText(event.target.value)} />
         <Button type="submit" variant="outline" disabled={busy || !text.trim() || !(view.agreed || agreed)}>Send reply</Button>
@@ -108,7 +132,7 @@ export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
     </div>}
     {note && <p role="status" className="mt-2 text-sm text-emerald-800">{note}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
-  </Card>;
+  </Box>;
 }
 
 type Reply = { candidate_id: string; candidate_name: string; candidate_code?: string; body: string; created_at: string };

@@ -1,5 +1,5 @@
 import { RefusalFields } from "@/components/crm/refusals";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -197,7 +197,7 @@ function StagingDialer({ request, id, claim, disabled }: { request: Request; id:
     </div>
   );
 }
-export function ManualCall({ request, id, onSaved }: { request: Request; id: string; onSaved: () => void }) {
+export function ManualCall({ request, id, onSaved, children }: { request: Request; id: string; onSaved: () => void; children?: ReactNode }) {
   const status = useCallingData<{
     claim_id: string | null;
     can_start: boolean;
@@ -340,7 +340,8 @@ export function ManualCall({ request, id, onSaved }: { request: Request; id: str
       <Button type="button" variant="outline" className="ml-2" disabled={!canMessage}
         onClick={() => void sendMessage("sms")}>SMS</Button>
       <Button type="button" variant="outline" className="ml-2" disabled={!canMessage}
-        onClick={() => void sendMessage("whatsapp")}>WhatsApp</Button>
+        title="Open a draft in WhatsApp on your phone" onClick={() => void sendMessage("whatsapp")}>WhatsApp</Button>
+      {children}
       <label className="mt-2 grid gap-1 text-sm">
         Message template
         <select className={selectStyle} value={templateId} disabled={busy}

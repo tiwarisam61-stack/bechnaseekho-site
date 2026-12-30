@@ -37,7 +37,7 @@ import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
 import { RefusalFields } from "@/components/crm/refusals";
-import { WhatsAppBox, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
+import { WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
 import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
@@ -2135,6 +2135,7 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
   const [statusDraft, setStatusDraft] = useState<string>();
   const [interviewOpen, setInterviewOpen] = useState(false);
   const [interviewsRevision, setInterviewsRevision] = useState(0);
+  const [whatsAppRevision, setWhatsAppRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<"communicate" | "assignments" | "activity">("communicate");
   const [panelOpen, setPanelOpen] = useState(false);
@@ -2194,7 +2195,9 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
           {callingPilot && person.role === "recruiter" && <ManualCall request={request} id={id} onSaved={() => {
             state.reload();
             setCommentRevision((revision) => revision + 1);
-          }} />}
+          }}>
+            <WhatsAppButton key={id} request={request} id={id} onClosed={() => setWhatsAppRevision((revision) => revision + 1)} />
+          </ManualCall>}
           {queueControls ? queueControls(row) : archiveControls}
         </div>
       </div>
@@ -2400,7 +2403,7 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
         </Card>}
         {callingPilot && person.role !== "marketing" && <CandidateInterviews key={id + ":" + interviewsRevision} request={request} id={id}
           canConfirm={lead(person)} canMessage={person.role === "recruiter"} />}
-        {callingPilot && person.role !== "marketing" && <WhatsAppBox key={"whatsapp:" + id + ":" + interviewsRevision} request={request} id={id} />}
+        {callingPilot && person.role !== "marketing" && <WhatsAppBox key={"whatsapp:" + id + ":" + interviewsRevision + ":" + whatsAppRevision} request={request} id={id} />}
         <Card className="p-5">
           <h2 className="font-bold">Job applications</h2>
           {row.applications.length
