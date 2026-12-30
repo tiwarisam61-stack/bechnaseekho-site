@@ -17,7 +17,7 @@ details, payment method and secret keys. Never send a key or token in chat, emai
 4. Start business verification. New businesses can message only a limited number of people a day until Meta raises it.
 5. Add your payment method, and set Meta's own spending controls if they are offered.
 
-## 3. Create the 4 templates
+## 3. Create the 5 templates
 
 In WhatsApp Manager, open Message templates and create each one below. Copy the name and the text exactly: the CRM sends these
 names and values. Footer: `Team Bechnaseekho`. No header or buttons. English only.
@@ -79,6 +79,25 @@ Hello {{1}}, you could not attend your interview for {{2}} at {{3}} on {{4}}. Re
 
 ```text
 Hello {{1}}, your joining at {{2}} as {{3}} is on {{4}}. Reply YES if you are joining, or tell us if anything has changed. Reply STOP to stop these messages.
+```
+
+### careersync_job_opening (English)
+
+- Name: `careersync_job_opening`
+- Category: **Marketing** (it offers something new, so Meta doesn't accept it as Utility)
+- Language: English (en), not English (US) or (UK)
+- Sample values: {{1}} = Rahul Kumar; {{2}} = Telesales Executive; {{3}} = ABC Services; {{4}} = Noida; {{5}} = 18,000 to 22,000 per month
+- After approval, set `active=true` for key `job_opening` in `crm.whatsapp_templates`; until then the CRM shows it locked.
+
+```text
+Hello {{1}}, this is Team Bechnaseekho. We have a job opening that may suit you.
+
+Role: {{2}}
+Company: {{3}}
+City: {{4}}
+Salary: {{5}}
+
+Reply YES if you are interested and our recruiter will call you. Reply STOP to stop these messages.
 ```
 
 ## 4. Create the permanent access token

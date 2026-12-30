@@ -35,6 +35,7 @@ const templateNeeds: Record<string, string> = {
   interview_reminder: "Needs an upcoming interview.",
   interview_missed: "Needs a last interview marked No-show.",
   joining_reminder: "Needs a saved joining date.",
+  job_opening: "Needs an open job, no coming interview, and no job message in the last 24 hours.",
 };
 const statusText: Record<string, string> = { sending: "Not confirmed yet", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" };
 
@@ -123,7 +124,7 @@ export function WhatsAppBox({ request, id, dialog = false }: { request: Request;
           <select aria-label="Message" className={selectStyle} value={picked} disabled={busy} onChange={(event) => { setPicked(event.target.value); setNote(""); setError(""); }}>
             <option value="">Choose a message</option>
             {options.map((item) => <option key={item.key + item.subject_id} value={item.key + item.subject_id}>{item.label}
-              {options.filter((other) => other.key === item.key).length > 1 && ` ${options.filter((other) => other.key === item.key).indexOf(item) + 1}`}</option>)}
+              {options.filter((other) => other.label === item.label).length > 1 && ` ${options.filter((other) => other.label === item.label).indexOf(item) + 1}`}</option>)}
           </select>
           {languages.size > 1 && <select aria-label="Language" className={selectStyle} value={language} disabled={busy} onChange={(event) => setLanguage(event.target.value as "en" | "hi")}>
             <option value="hi">हिन्दी</option><option value="en">English</option></select>}

@@ -110,6 +110,31 @@ test("WhatsApp: who may send what, consent, STOP, replies and the monthly limit"
     await db.exec(await migration("20261227009800_local_whatsapp_utility_template_names.sql"));
     assert.deepEqual((await db.query("select meta_name from crm.whatsapp_templates where active order by 1")).rows.map((row) => row.meta_name),
       ["careersync_interview_details", "careersync_interview_missed_v2", "careersync_interview_reminder_v2", "careersync_joining_reminder_v2"]);
+
+    // A new lead can get one of the open jobs, once Meta has approved that template.
+    await db.exec(`alter table crm.requirements add column if not exists company text, add column if not exists role_title text, add column if not exists city text,
+      add column if not exists salary text, add column if not exists status text default 'Open';
+      update crm.requirements set status='Closed';`);
+    const job = await one("insert into crm.requirements(company,role_title,city,status) values('Synthetic Co','Telesales','Noida','Open') returning id x");
+    await db.exec(await migration("20261227010100_local_whatsapp_job_opening.sql"));
+    const fresh = await lead("Synthetic Fresh");
+    const jobs = async (target) => (await call("recruiter", "phase2_whatsapp", { id: target })).choices.filter((c) => c.key === "job_opening");
+    const offer = { id: fresh, key: "job_opening", subject_id: job };
+    assert.deepEqual(await jobs(fresh), [], "locked until approved");
+    await assert.rejects(send(offer), { code: "22023" });
+    await db.exec("update crm.whatsapp_templates set active=true where key='job_opening'");
+    assert.deepEqual(await jobs(id), [], "this lead has a coming interview");
+    const [found, ...others] = await jobs(fresh);
+    assert.deepEqual([found.label, found.subject_id, others.length], ["New job: Telesales, Synthetic Co", job, 0]);
+    assert.match(found.preview, /^Hello Synthetic Fresh, .*\n\nRole: Telesales\nCompany: Synthetic Co\nCity: Noida\nSalary: We will discuss it with you\n\nReply YES/s);
+    assert.deepEqual(await send({ ...offer, agreed: false }), { state: "blocked", reason: "consent" });
+    const sent = await send(offer);
+    assert.deepEqual([sent.state, sent.meta_name, sent.params.length], ["ready", "careersync_job_opening", 5]);
+    assert.deepEqual(await jobs(fresh), [], "one job message a day");
+    await db.query("update crm.whatsapp_messages set created_at=now()-interval '25 hours' where candidate_id=$1", [fresh]);
+    assert.equal((await jobs(fresh)).length, 1);
+    await db.query("update crm.requirements set status='Filled' where id=$1", [job]);
+    assert.deepEqual(await jobs(fresh), [], "only open jobs");
     for (const role of ["anon", "authenticated"]) assert.equal(await one("select has_function_privilege($1,'public.careersync_whatsapp(text,jsonb)','execute') x", [role]), false);
   } finally {
     await db.close();
