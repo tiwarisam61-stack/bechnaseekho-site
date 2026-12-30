@@ -17,6 +17,13 @@ test("WhatsApp: who may send what, consent, STOP, replies and the monthly limit"
       create or replace function crm.test_channel_approved(target uuid,channel text) returns boolean language sql stable as $$ select true $$;`);
     assert.ok(joining.includes("create table crm.joining_plans"));
     await db.exec(await migration("20261227009600_local_whatsapp_business_number.sql"));
+    await db.exec(await migration("20261227009900_local_whatsapp_settings_save.sql"));
+    // Supabase's API refuses an update or delete without WHERE; this test database does not, so look for one.
+    const bare = await db.query(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+      cross join lateral regexp_split_to_table(regexp_replace(p.prosrc,'--[^\\n]*','','g'),';') x(s)
+      where n.nspname in ('crm','public') and p.proname like '%whatsapp%'
+        and x.s ~* '\\m(update\\s+crm\\.\\w+(\\s+\\w+)?\\s+set|delete\\s+from)\\M' and x.s !~* '\\mwhere\\M'`);
+    assert.deepEqual(bare.rows, []);
     const call = (actor, name, input = {}) => operation(db, actor, name, input);
     const server = (action, input) => one("select public.careersync_whatsapp($1,$2::jsonb) x", [action, JSON.stringify(input)]);
     const id = await lead("Synthetic {Lead}\n One"), stranger = await lead("Synthetic Stranger", { recruiter: "recruiter2" });
