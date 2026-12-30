@@ -17,10 +17,12 @@ details, payment method and secret keys. Never send a key or token in chat, emai
 4. Start business verification. New businesses can message only a limited number of people a day until Meta raises it.
 5. Add your payment method, and set Meta's own spending controls if they are offered.
 
-## 3. Create the 8 templates
+## 3. Create the 4 templates
 
 In WhatsApp Manager, open Message templates and create each one below. Copy the name and the text exactly: the CRM sends these
-names and values. No header, footer or buttons. If Meta changes a category to Marketing, tell the developer
+names and values. Footer: `Team Bechnaseekho`. No header or buttons. English only.
+Meta's form starts on Marketing: choose **Utility** first, because the category can't be changed later. Set the validity period to
+12 hours; the default for Utility is 10 minutes, so a candidate whose phone is off would never get the message. If Meta changes a category to Marketing, tell the developer
 before using it, because it costs more.
 
 ### careersync_interview_details (English)
@@ -43,29 +45,9 @@ Please bring: {{7}}
 Reply YES to confirm, or tell us if you need another time. Reply STOP to stop these messages.
 ```
 
-### careersync_interview_details (Hindi)
+### careersync_interview_reminder_v2 (English)
 
-- Name: `careersync_interview_details`
-- Category: Utility
-- Language: Hindi (hi)
-- Sample values: {{1}} = Rahul Kumar; {{2}} = Telesales Executive; {{3}} = ABC Services; {{4}} = 5 Jan 2027, 11:00 AM; {{5}} = Plot 12, Sector 63, Noida; {{6}} = HR team; {{7}} = Résumé and a photo ID
-
-```text
-नमस्ते {{1}}, आपका इंटरव्यू तय हो गया है।
-
-पद: {{2}}
-कंपनी: {{3}}
-तारीख और समय: {{4}}
-पता: {{5}}
-संपर्क व्यक्ति: {{6}}
-साथ लाएँ: {{7}}
-
-पक्का करने के लिए YES लिखें, या दूसरा समय चाहिए तो बताएँ। मैसेज बंद करने के लिए STOP लिखें।
-```
-
-### careersync_interview_reminder (English)
-
-- Name: `careersync_interview_reminder`
+- Name: `careersync_interview_reminder_v2`
 - Category: Utility
 - Language: English (en), not English (US) or (UK)
 - Sample values: {{1}} = Rahul Kumar; {{2}} = Telesales Executive; {{3}} = ABC Services; {{4}} = 5 Jan 2027, 11:00 AM; {{5}} = Plot 12, Sector 63, Noida
@@ -77,23 +59,9 @@ Address: {{5}}
 Reply YES if you are coming, or tell us if you need another time. Reply STOP to stop these messages.
 ```
 
-### careersync_interview_reminder (Hindi)
+### careersync_interview_missed_v2 (English)
 
-- Name: `careersync_interview_reminder`
-- Category: Utility
-- Language: Hindi (hi)
-- Sample values: {{1}} = Rahul Kumar; {{2}} = Telesales Executive; {{3}} = ABC Services; {{4}} = 5 Jan 2027, 11:00 AM; {{5}} = Plot 12, Sector 63, Noida
-
-```text
-नमस्ते {{1}}, {{3}} में {{2}} के लिए आपका इंटरव्यू {{4}} को है।
-पता: {{5}}
-
-आ रहे हैं तो YES लिखें, या दूसरा समय चाहिए तो बताएँ। मैसेज बंद करने के लिए STOP लिखें।
-```
-
-### careersync_interview_missed (English)
-
-- Name: `careersync_interview_missed`
+- Name: `careersync_interview_missed_v2`
 - Category: Utility
 - Language: English (en), not English (US) or (UK)
 - Sample values: {{1}} = Rahul Kumar; {{2}} = Telesales Executive; {{3}} = ABC Services; {{4}} = 5 Jan 2027, 11:00 AM
@@ -102,37 +70,15 @@ Reply YES if you are coming, or tell us if you need another time. Reply STOP to 
 Hello {{1}}, you could not attend your interview for {{2}} at {{3}} on {{4}}. Reply with a day and time that suits you and we will try to arrange it again. Reply STOP to stop these messages.
 ```
 
-### careersync_interview_missed (Hindi)
+### careersync_joining_reminder_v2 (English)
 
-- Name: `careersync_interview_missed`
-- Category: Utility
-- Language: Hindi (hi)
-- Sample values: {{1}} = Rahul Kumar; {{2}} = Telesales Executive; {{3}} = ABC Services; {{4}} = 5 Jan 2027, 11:00 AM
-
-```text
-नमस्ते {{1}}, आप {{4}} को {{3}} में {{2}} के इंटरव्यू में नहीं आ पाए। जो दिन और समय ठीक हो वह लिखें, हम दोबारा इंटरव्यू रखने की कोशिश करेंगे। मैसेज बंद करने के लिए STOP लिखें।
-```
-
-### careersync_joining_reminder (English)
-
-- Name: `careersync_joining_reminder`
+- Name: `careersync_joining_reminder_v2`
 - Category: Utility
 - Language: English (en), not English (US) or (UK)
 - Sample values: {{1}} = Rahul Kumar; {{2}} = ABC Services; {{3}} = Telesales Executive; {{4}} = 10 Jan 2027
 
 ```text
 Hello {{1}}, your joining at {{2}} as {{3}} is on {{4}}. Reply YES if you are joining, or tell us if anything has changed. Reply STOP to stop these messages.
-```
-
-### careersync_joining_reminder (Hindi)
-
-- Name: `careersync_joining_reminder`
-- Category: Utility
-- Language: Hindi (hi)
-- Sample values: {{1}} = Rahul Kumar; {{2}} = ABC Services; {{3}} = Telesales Executive; {{4}} = 10 Jan 2027
-
-```text
-नमस्ते {{1}}, {{2}} में {{3}} के पद पर आपकी जॉइनिंग {{4}} को है। जॉइन कर रहे हैं तो YES लिखें, या कुछ बदला हो तो बताएँ। मैसेज बंद करने के लिए STOP लिखें।
 ```
 
 ## 4. Create the permanent access token

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { receiveWhatsAppWebhook, sendWhatsApp, verifyWhatsAppWebhook, whatsAppConfigured } from "../src/lib/crm-whatsapp.server.ts";
 
@@ -64,4 +65,10 @@ test("WhatsApp sends through Meta only when connected, and reads only signed not
   assert.equal((await post(notice())).status, 200);
   assert.deepEqual(calls, [["status", { wa_id: "wamid.1", message_id: "m1", status: "read" }],
     ["inbound", { wa_id: "wamid.2", phone: "+919000000001", text: "हाँ", at: "2026-01-01T00:00:00.000Z" }]]);
+});
+
+test("the hosted CRM's address filter lets Meta reach the webhook", () => {
+  const source = (path) => readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
+  const path = source("routes/api/public/whatsapp.ts").match(/createFileRoute\("([^"]+)"\)/)[1];
+  assert.ok(source("server.ts").includes(`url.pathname !== "${path}"`));
 });

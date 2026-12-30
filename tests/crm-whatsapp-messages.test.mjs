@@ -83,6 +83,18 @@ test("WhatsApp: who may send what, consent, STOP, replies and the monthly limit"
     assert.deepEqual(await send({ language: "hi" }), { state: "blocked", reason: "limit" });
     await db.query("update crm.candidates set contact_status='Do Not Call' where id=$1", [id]);
     assert.deepEqual(await send({ language: "hi" }), { state: "blocked", reason: "restricted" });
+
+    // Hindi is not registered with Meta, so it is neither offered nor sent.
+    await db.exec(await migration("20261227009700_local_whatsapp_english_only.sql"));
+    await db.query("update crm.candidates set contact_status='Available' where id=$1", [id]);
+    await call("management", "phase2_whatsapp_settings", { monthly_limit: 100 });
+    assert.deepEqual((await call("recruiter", "phase2_whatsapp", { id })).choices.map((c) => c.key + ":" + c.language), ["interview_details:en", "interview_reminder:en"]);
+    await assert.rejects(send({ language: "hi" }), { code: "22023" });
+
+    // Three templates are registered under new names, as Utility.
+    await db.exec(await migration("20261227009800_local_whatsapp_utility_template_names.sql"));
+    assert.deepEqual((await db.query("select meta_name from crm.whatsapp_templates where active order by 1")).rows.map((row) => row.meta_name),
+      ["careersync_interview_details", "careersync_interview_missed_v2", "careersync_interview_reminder_v2", "careersync_joining_reminder_v2"]);
     for (const role of ["anon", "authenticated"]) assert.equal(await one("select has_function_privilege($1,'public.careersync_whatsapp(text,jsonb)','execute') x", [role]), false);
   } finally {
     await db.close();

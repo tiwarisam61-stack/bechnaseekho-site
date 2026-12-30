@@ -58,7 +58,7 @@ export default {
         const adminResumeCount = request.method === "GET" && url.pathname === "/api/careersync-jobs" &&
           url.searchParams.toString() === "resource=resume-insights";
         if (!adminResumeCount && url.pathname !== "/crm" && !url.pathname.startsWith("/crm/") &&
-          url.pathname !== "/api/careersync-crm") {
+          url.pathname !== "/api/careersync-crm" && url.pathname !== "/api/public/whatsapp") {
           return new Response("Not found.", { status: 404, headers });
         }
       }

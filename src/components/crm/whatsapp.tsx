@@ -32,7 +32,7 @@ const statusText: Record<string, string> = { sending: "Not confirmed yet", sent:
 export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
   const [view, setView] = useState<View>();
   const [picked, setPicked] = useState("");
-  const [language, setLanguage] = useState<"en" | "hi">("hi");
+  const [chosen, setLanguage] = useState<"en" | "hi">("en");
   const [text, setText] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,6 +48,9 @@ export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
   }, [live, load]);
   if (!view || (!live && !view.messages.length)) return null;
 
+  // Only languages approved by Meta are offered.
+  const languages = new Set(view.choices.map((item) => item.language));
+  const language = languages.has(chosen) ? chosen : view.choices[0]?.language;
   const options = view.choices.filter((choice) => choice.language === language);
   const choice = options.find((item) => item.key + item.subject_id === picked);
   async function send(input: Record<string, unknown>) {
@@ -89,8 +92,8 @@ export function WhatsAppBox({ request, id }: { request: Request; id: string }) {
             {options.map((item) => <option key={item.key + item.subject_id} value={item.key + item.subject_id}>{item.label}
               {options.filter((other) => other.key === item.key).length > 1 && ` ${options.filter((other) => other.key === item.key).indexOf(item) + 1}`}</option>)}
           </select>
-          <select aria-label="Language" className={selectStyle} value={language} disabled={busy} onChange={(event) => setLanguage(event.target.value as "en" | "hi")}>
-            <option value="hi">हिन्दी</option><option value="en">English</option></select>
+          {languages.size > 1 && <select aria-label="Language" className={selectStyle} value={language} disabled={busy} onChange={(event) => setLanguage(event.target.value as "en" | "hi")}>
+            <option value="hi">हिन्दी</option><option value="en">English</option></select>}
         </div>
         {choice && <>
           <p className="whitespace-pre-wrap break-words rounded-lg border bg-slate-50 p-3 text-sm">{choice.preview}</p>
