@@ -14,7 +14,7 @@ const time = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", 
 const selectStyle = "h-10 rounded-md border border-slate-300 bg-white px-3 text-sm";
 
 type Choice = { key: string; language: "en" | "hi"; label: string; subject_id: string; preview: string };
-type Message = { id: string; direction: "in" | "out"; body: string; status: string; error?: string | null; sent_by?: string | null; created_at: string };
+type Message = { id: string; direction: "in" | "out"; body: string; status: string; error?: string | null; answers?: string | null; sent_by?: string | null; created_at: string };
 type View = { enabled: boolean; connected: boolean; blocked: string | null; window_open: boolean; agreed: boolean; choices: Choice[];
   templates?: { key: string; label: string; approved: boolean }[]; messages: Message[] };
 type SendReply = { state: "sent" | "blocked" | "failed" | "unconfirmed"; reason?: string; error?: string };
@@ -36,6 +36,13 @@ const templateNeeds: Record<string, string> = {
   interview_missed: "Needs a last interview marked No-show.",
   joining_reminder: "Needs a saved joining date.",
   job_opening: "Needs an open job, no coming interview, and no job message in the last 24 hours.",
+};
+// What the CRM did with a YES, by the template it answered.
+const yesText: Record<string, string> = {
+  job_opening: "Interested in the job. Call them now.",
+  interview_details: "Interview confirmed",
+  interview_reminder: "Interview confirmed",
+  joining_reminder: "Joining confirmed on WhatsApp",
 };
 const statusText: Record<string, string> = { sending: "Not confirmed yet", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" };
 
@@ -113,6 +120,7 @@ export function WhatsAppBox({ request, id, dialog = false }: { request: Request;
         <p className="whitespace-pre-wrap break-words">{message.body}</p>
         <p className="mt-1 text-xs text-slate-600">{[time.format(new Date(message.created_at)), message.direction === "in" ? "Candidate" : message.sent_by,
           message.direction === "out" && statusText[message.status]].filter(Boolean).join(" · ")}</p>
+        {message.answers && yesText[message.answers] && <p className="mt-1 text-xs font-semibold text-emerald-800">{yesText[message.answers]}</p>}
         {message.status === "failed" && message.error && <p className="text-xs text-red-700">{message.error}</p>}
       </li>)}
     </ul>}
@@ -152,7 +160,7 @@ export function WhatsAppBox({ request, id, dialog = false }: { request: Request;
   </Box>;
 }
 
-type Reply = { candidate_id: string; candidate_name: string; candidate_code?: string; body: string; created_at: string };
+type Reply = { candidate_id: string; candidate_name: string; candidate_code?: string; body: string; answers?: string | null; created_at: string };
 
 // New replies on the dashboard; a reply leaves the list once its recruiter opens the candidate.
 export function WhatsAppReplies({ request }: { request: Request }) {
@@ -171,6 +179,7 @@ export function WhatsAppReplies({ request }: { request: Request }) {
       <a className="font-semibold text-blue-700 hover:underline" href={"/crm/candidates/" + row.candidate_id}>{row.candidate_name}</a>
       <span className="ml-1 text-xs text-slate-600">{row.candidate_code} · {time.format(new Date(row.created_at))}</span>
       <p className="break-words text-slate-700">{row.body}</p>
+      {row.answers && yesText[row.answers] && <p className="text-xs font-semibold text-emerald-800">{yesText[row.answers]}</p>}
     </li>)}</ul>
   </Card>;
 }

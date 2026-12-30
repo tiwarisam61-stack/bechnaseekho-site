@@ -140,3 +140,13 @@ In the Meta app, open WhatsApp, Configuration:
 - Typed messages only within 24 hours of the candidate's last message.
 - Sending stops at the monthly limit. There is no bulk sending.
 - Photos and files sent by candidates are not shown in the CRM.
+
+## When a candidate replies YES
+
+The CRM acts on a plain YES (also "haan", "हाँ", "yes sir") when the last message sent to the candidate was a template:
+
+- New job: the lead becomes Interested and is called next, after due callbacks. This lapses after a call or after 3 days.
+- Interview details or reminder: the interview is Confirmed, if its time is still the one in the message.
+- Joining reminder: the candidate's page shows "Joining confirmed on WhatsApp", if the date is unchanged. The joining itself is still confirmed by a Team Leader or Management.
+
+Any other reply is only shown to the recruiter. Do Not Call and Wrong Number are never changed by a reply.

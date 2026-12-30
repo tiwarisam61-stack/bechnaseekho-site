@@ -2052,7 +2052,7 @@ function queueReason(lead: QueueLead) {
     ? `Interview reminder: ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: callbackTimeZone }).format(new Date(lead.interview_at))}`
     : "Interview reminder";
   if (lead.priority === undefined) return lead.due_callback ? "Callback due" : "";
-  return ["", "New lead", "Callback due", "Interested: follow up", "Follow-up call"][lead.priority] ?? "";
+  return ["", "New lead", "Callback due", "Interested: follow up", "Follow-up call", "Said YES on WhatsApp"][lead.priority] ?? "";
 }
 
 function RecruiterLeadQueue({ request, person }: { request: Request; person: Session }) {
