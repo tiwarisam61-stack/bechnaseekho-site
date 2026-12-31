@@ -2000,7 +2000,7 @@ function Manual({ request, numbered, joined = false, own = false }: { request: R
                 created: joined && result.customer_id ? `Joined candidate saved with Candidate ID ${result.customer_id}.`
                   : own ? `Candidate ${result.customer_id} added to your leads.`
                   : result.customer_id ? `Lead saved with Candidate ID ${result.customer_id}.` : "Candidate saved.",
-                review: "Submitted for duplicate review.",
+                review: "This phone or email is already in the CRM, so no second lead was made.",
                 submitted: "Lead submitted.",
                 invalid: own ? "Enter a valid name and 10-digit mobile number. Check the email too, if you added one."
                   : "Enter a valid name and at least one contact method.",
@@ -3679,6 +3679,7 @@ function Duplicates({ request }: { request: Request }) {
       matches: number;
       candidate_ids?: string[];
       proposed_name?: string;
+      names?: Record<string, string>;
       resolution?: string;
     }[]
   >(request, "conflicts");
@@ -3686,6 +3687,7 @@ function Duplicates({ request }: { request: Request }) {
   return (
     <>
       <Title title="Duplicate Review" />
+      <p className="mb-3 text-sm text-slate-600">The same phone or email was uploaded with another name. Calls to the lead go on while it waits here, unless it matches several leads, a website account or Do Not Call.</p>
       {feedback && message(feedback)}
       {state.data?.length ? (
         <div className="grid gap-3">
@@ -3701,7 +3703,7 @@ function Duplicates({ request }: { request: Request }) {
                   key={id}
                   href={"/crm/candidates/" + id}
                 >
-                  {id}
+                  In the CRM as: {item.names?.[id] ?? id}
                 </a>
               ))}
               {item.resolution ? (
@@ -3730,7 +3732,7 @@ function Duplicates({ request }: { request: Request }) {
                       <option value="">Dismiss conflict</option>
                       {item.candidate_ids?.map((id) => (
                         <option key={id} value={id}>
-                          {id}
+                          Same person as {item.names?.[id] ?? id}
                         </option>
                       ))}
                     </select>
