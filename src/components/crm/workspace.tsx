@@ -37,6 +37,7 @@ import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
 import { RefusalFields } from "@/components/crm/refusals";
+import { BackupStatus, BackupWarning } from "@/components/crm/backup";
 import { WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
 import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
@@ -418,7 +419,10 @@ function CrmEmployeeWorkspace({
   ] as const;
   let content: ReactNode;
   if (entry || path === "/crm/dashboard")
-    content = <Overview request={request} role={person.role} />;
+    content = <>
+      {hostedStaging && person.role === "management" && <BackupWarning request={request} />}
+      <Overview request={request} role={person.role} />
+    </>;
   else if (callingPilot && lead(person) && path === "/crm/real-time")
     content = <RealTimePanel request={request} />;
   else if (callingPilot && lead(person) && path === "/crm/dialer-report")
@@ -3808,6 +3812,7 @@ function Settings({ request }: { request: Request }) {
     <>
       <Title title="Settings & Audit" />
       {callingPilot && <WhatsAppSettings request={request} />}
+      {hostedStaging && <BackupStatus request={request} />}
       {canEditNames && (
         <AccessRequests
           request={request}
