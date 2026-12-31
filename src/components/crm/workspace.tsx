@@ -32,6 +32,7 @@ import { HiringGroups } from "@/components/crm/hiring-groups";
 import { BulkRejectLeads, CandidateName, RejectCandidateLead, RejectedLeads } from "@/components/crm/rejected-leads";
 import { callStatusFilters, callStatusLabel, LeadStatusBadge, LeadStatusCounts, leadStatuses, ListTotal, type LeadCounts } from "@/components/crm/lead-status";
 import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
+import { WebsiteProfile } from "@/components/crm/website-profile";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
 import { DialerReport } from "@/components/crm/dialer-report";
 import { ProblemReports } from "@/components/crm/problem-reports";
@@ -2263,8 +2264,10 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
               <PinnedNote key={"note" + id} request={request} id={id} note={row.pinned_note} onSaved={state.reload} />}
             {callingPilot && person.role === "recruiter" &&
               <MissingDetails key={"missing" + id} request={request} id={id} fields={row.fields} onSaved={state.reload} />}
-            {hostedStaging && person.role !== "marketing" &&
-              <CandidatePortalPanel key={id} id={id} request={request} />}
+            {hostedStaging && person.role !== "marketing" && <>
+              <WebsiteProfile key={"website" + id} id={id} request={request} />
+              <CandidatePortalPanel key={id} id={id} request={request} />
+            </>}
       <div className="grid items-start gap-4 xl:grid-cols-2">
         <div className="grid min-w-0 gap-4">
         <Card className="min-w-0 overflow-hidden">

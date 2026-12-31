@@ -1,5 +1,4 @@
 import { createHmac } from "node:crypto";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 // Copies recruiter-uploaded resumes to the BechNaSeekho website. Resumes are
 // queued in the database when they are uploaded (crm.website_resume_sync);
@@ -27,14 +26,13 @@ export function websiteResumeSyncConfigured() {
 export async function sendQueuedResumesToWebsite(maxItems = 3): Promise<WebsiteResumeResults> {
   const results: WebsiteResumeResults = new Map();
   if (!websiteResumeSyncConfigured()) return results;
-  const url = process.env.CAREERSYNC_WEBSITE_RESUME_URL as string;
-  const secret = process.env.CAREERSYNC_CRM_RESUME_SECRET as string;
   const bucket = process.env.SUPABASE_RESUME_BUCKET || "careersync-resumes";
   try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const claim = await supabaseAdmin.rpc("careersync_website_resume_claim" as never, { max_items: maxItems } as never);
     if (claim.error || !Array.isArray(claim.data)) return results;
     for (const item of claim.data as QueuedResume[]) {
-      const outcome = await sendOne(item, url, secret, bucket);
+      const outcome = await sendOne(item, bucket);
       await supabaseAdmin.rpc("careersync_website_resume_result" as never, {
         target_path: item.object_path, delivered: outcome === "", error_code: outcome || null,
       } as never);
@@ -46,8 +44,25 @@ export async function sendQueuedResumesToWebsite(maxItems = 3): Promise<WebsiteR
   return results;
 }
 
-async function sendOne(item: QueuedResume, url: string, secret: string, bucket: string) {
+/** Sends one request to the website, signed with the secret only the two servers hold. */
+export function postSignedToWebsite(body: string, timeout: number) {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac("sha256", process.env.CAREERSYNC_CRM_RESUME_SECRET as string).update(`${timestamp}.${body}`).digest("hex");
+  return fetch(process.env.CAREERSYNC_WEBSITE_RESUME_URL as string, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CareerSync-CRM-Timestamp": timestamp,
+      "X-CareerSync-CRM-Signature": signature,
+    },
+    body,
+    signal: AbortSignal.timeout(timeout),
+  });
+}
+
+async function sendOne(item: QueuedResume, bucket: string) {
   if (!item.file_id) return "invalid_path";
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const file = await supabaseAdmin.storage.from(bucket).download(item.object_path);
   if (file.error || !file.data) return "crm_download_failed";
   const pdf = Buffer.from(await file.data.arrayBuffer());
@@ -62,19 +77,8 @@ async function sendOne(item: QueuedResume, url: string, secret: string, bucket: 
     recruiter: item.recruiter ?? "",
     pdfBase64: pdf.toString("base64"),
   });
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
   try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CareerSync-CRM-Timestamp": timestamp,
-        "X-CareerSync-CRM-Signature": signature,
-      },
-      body,
-      signal: AbortSignal.timeout(9000),
-    });
+    const response = await postSignedToWebsite(body, 9000);
     return response.ok ? "" : `website_${response.status}`;
   } catch {
     return "website_unreachable";

@@ -162,6 +162,12 @@ export const Route = createFileRoute("/api/careersync-crm")({
               supabaseAdmin.rpc("careersync_whatsapp", { action, input: values as never }));
             return reply(result.body, result.status);
           }
+          if (operation === "phase2_website_profile_create") {
+            const { createWebsiteProfile } = await import("@/lib/crm-website-profile.server");
+            const result = await createWebsiteProfile(actor.uid, input, (action, values) =>
+              supabaseAdmin.rpc("careersync_website_profile" as never, { action, input: values } as never));
+            return reply(result.body, result.status);
+          }
           const queuesPhoneAction = operation === "phase3_android_queue" || operation === "phase3_android_queue_message";
           let phoneActionInput = input;
           if (operation === "phase3_android_queue_message") {

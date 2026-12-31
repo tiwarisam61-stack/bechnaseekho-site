@@ -85,6 +85,8 @@ export function CandidatePortalPanel({ id, request }: { id: string; request: Req
 
   const progress = lookup?.status === "Registered"
     ? candidateProfileCompletion(lookup.fields ?? {}, lookup.has_resume === true, lookup.applications ?? 0) : undefined;
+  // Without an account inside the CRM there is nothing to show; WebsiteProfile covers the website.
+  if (!lookup || lookup.status === "Lookup Unavailable" || lookup.status === "Not Registered") return null;
   return <Card className="mb-4 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-semibold">Candidate portal</h2>
