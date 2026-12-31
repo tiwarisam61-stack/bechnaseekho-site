@@ -39,7 +39,7 @@ import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
 import { RefusalFields } from "@/components/crm/refusals";
 import { BackupStatus, BackupWarning } from "@/components/crm/backup";
-import { WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
+import { WhatsAppAlerts, WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
 import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
@@ -550,6 +550,7 @@ function CrmEmployeeWorkspace({
             </div>
           )}
           <div className="flex flex-wrap items-center justify-end gap-3 text-sm text-slate-600">
+            {callingPilot && person.role === "recruiter" && <WhatsAppAlerts request={request} />}
             <span>{person.label} · {designation(person.role)}</span>
             {request === crmRequest && (
               <>

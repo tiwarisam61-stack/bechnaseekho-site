@@ -22,7 +22,7 @@ test("a YES on WhatsApp makes a lead Interested and next to call, and confirms a
     await db.exec(retry.slice(retry.indexOf("create function crm.call_slot"), retry.indexOf("-- The recruiter behind a paired phone")));
     for (const name of ["20261227009600_local_whatsapp_business_number", "20261227009700_local_whatsapp_english_only", "20261227009900_local_whatsapp_settings_save",
       "20261227010000_local_whatsapp_locked_templates", "20261227010100_local_whatsapp_job_opening", "20261227010200_local_whatsapp_yes_replies",
-      "20261227010600_local_whatsapp_unread_count"])
+      "20261227010600_local_whatsapp_unread_count", "20261227010700_local_whatsapp_alert_count"])
       await db.exec(await migration(name + ".sql"));
     await db.exec("update crm.whatsapp_templates set active=true where language='en'; update crm.whatsapp_settings set enabled=true");
     const job = await one("insert into crm.requirements(company,role_title,city) values('Synthetic Co','Telesales','Noida') returning id x");
@@ -99,11 +99,14 @@ test("a YES on WhatsApp makes a lead Interested and next to call, and confirms a
     const writer = await lead("Synthetic Writer");
     const write = await send(writer, { key: "job_opening", subject_id: job });
     const look = async (input, actor) => (await call("phase2_whatsapp", { id: writer, ...input }, actor)).unread;
+    const listed = async () => (await call("phase2_whatsapp_inbox")).filter((row) => row.candidate_id === writer).map((row) => [row.body, row.unread]);
     const waiting = async () => (await call("phase2_whatsapp_inbox")).some((row) => row.candidate_id === writer);
     assert.equal(await look({ peek: true }), 0);
     await write("Hello");
     await write("Are you there?");
     assert.deepEqual([await look({ peek: true }), await look({ peek: true }), await waiting()], [2, 2, true]);
+    assert.deepEqual(await listed(), [["Are you there?", 2]], "one line for each candidate, with the count");
+    assert.deepEqual((await call("phase2_whatsapp_inbox", {}, "recruiter2")).filter((row) => row.candidate_id === writer), []);
     assert.equal(await look({}, "management"), 2, "Management reading it does not clear the recruiter's count");
     await assert.rejects(look({ peek: true }, "recruiter2"), { code: "42501" });
     assert.deepEqual([await look({ peek: false }), await look({ peek: true }), await waiting()], [0, 0, false]);

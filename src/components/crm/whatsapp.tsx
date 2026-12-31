@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Lock } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Lock, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { crmRequest } from "@/lib/crm-api";
 
 // The shared WhatsApp Business number. The server builds every message, checks consent and limits, and sends it.
@@ -46,18 +47,41 @@ const yesText: Record<string, string> = {
 };
 const statusText: Record<string, string> = { sending: "Not confirmed yet", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" };
 
+const whatsAppIcon = <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-5"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>;
+// An alert's link opens the candidate with the WhatsApp box already open.
+const openHash = "#whatsapp";
+const replyLink = (id: string) => "/crm/candidates/" + id + openHash;
+// Sent when messages were read, so the alert's count drops at once.
+const readEvent = "crm-whatsapp-read";
+
+function UnreadBadge({ count }: { count: number }) {
+  if (count < 1) return null;
+  return <span className="absolute -right-2 -top-2 grid h-6 min-w-6 place-items-center rounded-full bg-red-600 px-1.5 text-xs font-bold tabular-nums text-white ring-2 ring-white">
+    {count > 99 ? "99+" : count}<span className="sr-only"> new {count === 1 ? "message" : "messages"}</span></span>;
+}
+
 // Green, with WhatsApp's logo: the shared Business number. The plain "WhatsApp" button beside it is the recruiter's own phone.
 export function WhatsAppButton({ request, id, unread, onOpened, onClosed }: {
   request: Request; id: string; unread: number; onOpened: () => void; onClosed: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  return <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (next) onOpened(); else onClosed(); }}>
+  const [open, setOpen] = useState(() => typeof window !== "undefined" && window.location.hash === openHash);
+  useEffect(() => {
+    const show = () => { if (window.location.hash === openHash) setOpen(true); };
+    window.addEventListener("hashchange", show);
+    return () => window.removeEventListener("hashchange", show);
+  }, []);
+  function change(next: boolean) {
+    setOpen(next);
+    if (next) return onOpened();
+    if (window.location.hash === openHash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    onClosed();
+  }
+  return <Dialog open={open} onOpenChange={change}>
     <DialogTrigger asChild>
       <Button type="button" className="relative ml-2 bg-[#25D366] text-slate-950 hover:bg-[#1fb857]" title="Message from the company's WhatsApp number">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-5"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>
+        {whatsAppIcon}
         CRM WhatsApp
-        {unread > 0 && <span className="absolute -right-2 -top-2 grid h-6 min-w-6 place-items-center rounded-full bg-red-600 px-1.5 text-xs font-bold tabular-nums text-white ring-2 ring-white">
-          {unread > 99 ? "99+" : unread}<span className="sr-only"> new {unread === 1 ? "message" : "messages"}</span></span>}
+        <UnreadBadge count={unread} />
       </Button>
     </DialogTrigger>
     <DialogContent className="max-h-[90vh] overflow-y-auto">
@@ -84,7 +108,8 @@ export function WhatsAppBox({ request, id, dialog = false, onUnread }: {
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const load = useCallback((read = dialog) => request<View>("phase2_whatsapp", { id, peek: !read })
-    .then((next) => { setView(next); setLoadError(""); onUnread?.(next.unread ?? 0); })
+    .then((next) => { setView(next); setLoadError(""); onUnread?.(next.unread ?? 0);
+      if (read) window.dispatchEvent(new Event(readEvent)); })
     .catch((reason) => setLoadError(errorText(reason))), [request, id, dialog, onUnread]);
   const live = Boolean(view?.enabled && view.connected);
   useEffect(() => { onUnread?.(0); void load(); }, [load, onUnread]);
@@ -171,7 +196,68 @@ export function WhatsAppBox({ request, id, dialog = false, onUnread }: {
   </Box>;
 }
 
-type Reply = { candidate_id: string; candidate_name: string; candidate_code?: string; body: string; answers?: string | null; created_at: string };
+type Reply = { candidate_id: string; candidate_name: string; candidate_code?: string; body: string; answers?: string | null; unread?: number; created_at: string };
+
+// At the top of every page: how many messages wait, who wrote, and a note when a new one arrives.
+export function WhatsAppAlerts({ request }: { request: Request }) {
+  const [rows, setRows] = useState<Reply[]>([]);
+  const [fresh, setFresh] = useState<Reply>();
+  const latest = useRef<string>(undefined);
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      if (document.hidden) return;
+      request<Reply[]>("phase2_whatsapp_inbox", {}).then((value) => {
+        if (!active) return;
+        const newest = value[0];
+        // Messages that waited before this page opened are only counted.
+        if (newest && latest.current !== undefined && newest.created_at > latest.current) setFresh(newest);
+        else setFresh((shown) => shown && value.some((row) => row.candidate_id === shown.candidate_id) ? shown : undefined);
+        if (latest.current === undefined || (newest && newest.created_at > latest.current)) latest.current = newest?.created_at ?? "";
+        setRows(value);
+      }).catch(() => {});
+    };
+    load();
+    const timer = window.setInterval(load, 30_000);
+    document.addEventListener("visibilitychange", load);
+    window.addEventListener(readEvent, load);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+      window.removeEventListener(readEvent, load);
+    };
+  }, [request]);
+  const total = rows.reduce((sum, row) => sum + (row.unread ?? 1), 0);
+  return <>
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" size="sm" variant="outline" className="relative mr-1 text-emerald-700" aria-label={"CRM WhatsApp messages, " + total + " new"}
+          title="New messages on the company's WhatsApp number">{whatsAppIcon}<UnreadBadge count={total} /></Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] bg-white p-0 text-slate-900">
+        <p className="border-b px-4 py-3 text-sm font-bold">New WhatsApp messages</p>
+        {rows.length ? <ul className="max-h-96 divide-y overflow-y-auto">{rows.map((row) => <li key={row.candidate_id}>
+          <a className="block px-4 py-3 text-sm hover:bg-slate-50" href={replyLink(row.candidate_id)}>
+            <span className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-semibold text-blue-700">{row.candidate_name}</span>
+              <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-red-600 px-1.5 text-xs font-bold tabular-nums text-white">{row.unread ?? 1}</span></span>
+            <span className="line-clamp-2 break-words text-slate-700">{row.body}</span>
+            <span className="text-xs text-slate-600">{row.candidate_code} · {time.format(new Date(row.created_at))}</span>
+          </a></li>)}</ul> : <p className="px-4 py-3 text-sm text-slate-600">No new messages.</p>}
+      </PopoverContent>
+    </Popover>
+    <div role="status" className="fixed bottom-4 right-4 z-40">
+      {fresh && <div className="flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2 rounded-lg border border-emerald-300 bg-white p-4 text-sm text-slate-900 shadow-lg">
+        <a className="min-w-0 flex-1" href={replyLink(fresh.candidate_id)} onClick={() => setFresh(undefined)}>
+          <span className="block break-words font-bold">New WhatsApp message from {fresh.candidate_name}</span>
+          <span className="line-clamp-2 break-words text-slate-700">{fresh.body}</span>
+          <span className="font-semibold text-blue-700">Open and reply</span>
+        </a>
+        <button type="button" aria-label="Close this alert" className="rounded p-1 text-slate-600 hover:bg-slate-100" onClick={() => setFresh(undefined)}><X aria-hidden="true" className="size-4" /></button>
+      </div>}
+    </div>
+  </>;
+}
 
 // New replies on the dashboard; a reply leaves the list once its recruiter opens the CRM WhatsApp box or answers it.
 export function WhatsAppReplies({ request }: { request: Request }) {
@@ -187,7 +273,7 @@ export function WhatsAppReplies({ request }: { request: Request }) {
   return <Card className="mb-5 p-5">
     <h2 className="flex items-center justify-between text-lg font-bold">New WhatsApp replies<span className="tabular-nums">{rows.length}</span></h2>
     <ul className="mt-2 max-h-80 divide-y overflow-y-auto">{rows.map((row) => <li key={row.candidate_id} className="py-2 text-sm">
-      <a className="font-semibold text-blue-700 hover:underline" href={"/crm/candidates/" + row.candidate_id}>{row.candidate_name}</a>
+      <a className="font-semibold text-blue-700 hover:underline" href={replyLink(row.candidate_id)}>{row.candidate_name}</a>
       <span className="ml-1 text-xs text-slate-600">{row.candidate_code} · {time.format(new Date(row.created_at))}</span>
       <p className="break-words text-slate-700">{row.body}</p>
       {row.answers && yesText[row.answers] && <p className="text-xs font-semibold text-emerald-800">{yesText[row.answers]}</p>}
