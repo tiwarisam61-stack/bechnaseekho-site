@@ -55,6 +55,7 @@ test("WhatsApp sends through Meta only when connected, and reads only signed not
 
   const notice = (id = env.CRM_WHATSAPP_PHONE_NUMBER_ID) => JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: id },
     statuses: [{ id: "wamid.1", status: "read", biz_opaque_callback_data: "m1" }],
+    contacts: [{ wa_id: "919000000001", profile: { name: "Synthetic Sender" } }],
     messages: [{ id: "wamid.2", from: "919000000001", timestamp: "1767225600", type: "text", text: { body: "हाँ" } }] } }] }] });
   const post = (body, secret = env.CRM_WHATSAPP_APP_SECRET) => receiveWhatsAppWebhook(new Request("https://crm.example/api/public/whatsapp", { method: "POST", body,
     headers: { "X-Hub-Signature-256": "sha256=" + createHmac("sha256", secret).update(body).digest("hex") } }), rpc);
@@ -64,7 +65,7 @@ test("WhatsApp sends through Meta only when connected, and reads only signed not
   assert.equal(calls.length, 0, "unsigned notices and other numbers are ignored");
   assert.equal((await post(notice())).status, 200);
   assert.deepEqual(calls, [["status", { wa_id: "wamid.1", message_id: "m1", status: "read" }],
-    ["inbound", { wa_id: "wamid.2", phone: "+919000000001", text: "हाँ", at: "2026-01-01T00:00:00.000Z" }]]);
+    ["inbound", { wa_id: "wamid.2", phone: "+919000000001", text: "हाँ", name: "Synthetic Sender", at: "2026-01-01T00:00:00.000Z" }]]);
 });
 
 test("the hosted CRM's address filter lets Meta reach the webhook", () => {

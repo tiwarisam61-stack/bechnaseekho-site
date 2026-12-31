@@ -96,6 +96,7 @@ export function verifyWhatsAppWebhook(url: URL): Response {
 type Change = { value?: {
   metadata?: { phone_number_id?: string };
   statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string; errors?: { code?: number }[] }[];
+  contacts?: { wa_id?: string; profile?: { name?: string } }[];
   messages?: { id?: string; from?: string; timestamp?: string; type?: string; text?: { body?: string }; button?: { text?: string } }[];
 } };
 
@@ -125,8 +126,10 @@ export async function receiveWhatsAppWebhook(request: Request, rpc: Rpc): Promis
     for (const item of value.messages ?? []) {
       if (!item.id || !/^\d{8,15}$/.test(item.from ?? "") || item.type === "reaction") continue;
       const seconds = Number(item.timestamp);
+      const name = value.contacts?.find((contact) => contact.wa_id === item.from)?.profile?.name;
       jobs.push(["inbound", { wa_id: item.id, phone: "+" + item.from,
         text: item.text?.body ?? item.button?.text ?? `(sent a ${item.type ?? "message"}, which the CRM can't show)`,
+        ...(name ? { name: String(name).slice(0, 200) } : {}),
         ...(seconds > 0 ? { at: new Date(seconds * 1000).toISOString() } : {}) }]);
     }
     for (const [action, input] of jobs) {

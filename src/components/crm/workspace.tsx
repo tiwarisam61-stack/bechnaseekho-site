@@ -25,6 +25,7 @@ import {
   CalendarCheck,
   Filter,
   Inbox,
+  MessageCircle,
   ListTodo,
 } from "lucide-react";
 import { CandidateDeviceLog, CandidateOutcomeHistory, CallingCandidateDetails, CallingDashboard, ManualCall, StagingTestNumberApproval } from "@/components/crm/calling";
@@ -39,6 +40,7 @@ import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
 import { RefusalFields } from "@/components/crm/refusals";
 import { BackupStatus, BackupWarning } from "@/components/crm/backup";
+import { UnknownNumbers, UnknownNumbersNotice } from "@/components/crm/whatsapp-unknown";
 import { WhatsAppAlerts, WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
 import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
@@ -391,7 +393,7 @@ function CrmEmployeeWorkspace({
         ? ([["/crm/candidates", "Candidates", Users], ["/crm/my-team", "My Team", UserRoundCheck]] as const)
         : ([["/crm/candidates", "Candidates", Users], ["/crm/my-candidates", "My Candidates", UserRoundCheck]] as const)),
     ...((callingPilot && person.role === "recruiter" ? [["/crm/pending-work", "Pending work", ListTodo], ["/crm/candidates/new", "Add Candidate", UserPlus]]
-      : callingPilot && person.role === "management" ? [["/crm/lead-requests", "Lead requests", Inbox]] : []) as NavItem[]),
+      : callingPilot && person.role === "management" ? [["/crm/lead-requests", "Lead requests", Inbox], ["/crm/whatsapp-unknown", "Unknown numbers", MessageCircle]] : []) as NavItem[]),
     ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([["/crm/interviews", "Interviews", CalendarDays]] as const) : []),
     ...(callingPilot && (person.role === "recruiter" || person.role === "management") ? ([
       ["/crm/joined-candidates", "Joined Candidates", BadgeCheck],
@@ -488,6 +490,8 @@ function CrmEmployeeWorkspace({
     content = <PendingWork request={request} />;
   } else if (path === "/crm/lead-requests" && callingPilot && person.role === "management") {
     content = <LeadRequests request={request} />;
+  } else if (path === "/crm/whatsapp-unknown" && callingPilot && person.role === "management") {
+    content = <UnknownNumbers request={request} />;
   } else if (path === "/crm/candidates/new" && callingPilot && person.role === "recruiter") {
     content = <Manual request={request} numbered={false} own />;
   } else if (path === "/crm/candidates/new" && (lead(person) || person.role === "marketing")) {
@@ -951,6 +955,7 @@ function Overview({ request, role }: { request: Request; role: Session["role"] }
       )} />
       {role === "leader" && <TeamRecruiters request={request} />}
       {callingPilot && role === "management" && <LeadRequestsNotice request={request} />}
+      {callingPilot && role === "management" && <UnknownNumbersNotice request={request} />}
       {stagingHandoffs && role === "management" && <FounderTeam request={request} />}
       {callingPilot && role === "management" && <StagingTestNumberApproval request={request} />}
       {callingPilot && role === "recruiter" && <WhatsAppReplies request={request} />}
