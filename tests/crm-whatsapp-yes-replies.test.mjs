@@ -21,7 +21,8 @@ test("a YES on WhatsApp makes a lead Interested and next to call, and confirms a
     const retry = await migration("20261224008700_local_callbacks_retry_script_whatsapp.sql");
     await db.exec(retry.slice(retry.indexOf("create function crm.call_slot"), retry.indexOf("-- The recruiter behind a paired phone")));
     for (const name of ["20261227009600_local_whatsapp_business_number", "20261227009700_local_whatsapp_english_only", "20261227009900_local_whatsapp_settings_save",
-      "20261227010000_local_whatsapp_locked_templates", "20261227010100_local_whatsapp_job_opening", "20261227010200_local_whatsapp_yes_replies"])
+      "20261227010000_local_whatsapp_locked_templates", "20261227010100_local_whatsapp_job_opening", "20261227010200_local_whatsapp_yes_replies",
+      "20261227010600_local_whatsapp_unread_count"])
       await db.exec(await migration(name + ".sql"));
     await db.exec("update crm.whatsapp_templates set active=true where language='en'; update crm.whatsapp_settings set enabled=true");
     const job = await one("insert into crm.requirements(company,role_title,city) values('Synthetic Co','Telesales','Noida') returning id x");
@@ -93,6 +94,21 @@ test("a YES on WhatsApp makes a lead Interested and next to call, and confirms a
     await db.query("insert into crm.joining_plans values($1,'Expected',current_date+5)", [chosen]);
     await (await send(joiner, { key: "joining_reminder", subject_id: chosen }))("Yes");
     assert.deepEqual(await answers(joiner), ["joining_reminder"]);
+
+    // The button counts unread messages: looking at the page keeps them unread, opening the box reads them.
+    const writer = await lead("Synthetic Writer");
+    const write = await send(writer, { key: "job_opening", subject_id: job });
+    const look = async (input, actor) => (await call("phase2_whatsapp", { id: writer, ...input }, actor)).unread;
+    const waiting = async () => (await call("phase2_whatsapp_inbox")).some((row) => row.candidate_id === writer);
+    assert.equal(await look({ peek: true }), 0);
+    await write("Hello");
+    await write("Are you there?");
+    assert.deepEqual([await look({ peek: true }), await look({ peek: true }), await waiting()], [2, 2, true]);
+    assert.equal(await look({}, "management"), 2, "Management reading it does not clear the recruiter's count");
+    await assert.rejects(look({ peek: true }, "recruiter2"), { code: "42501" });
+    assert.deepEqual([await look({ peek: false }), await look({ peek: true }), await waiting()], [0, 0, false]);
+    await write("One more");
+    assert.equal(await look({ peek: true }), 1);
 
     // Do Not Call is never undone.
     const closed = await lead("Synthetic Closed");

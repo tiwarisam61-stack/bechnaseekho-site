@@ -2141,6 +2141,7 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
   const [interviewOpen, setInterviewOpen] = useState(false);
   const [interviewsRevision, setInterviewsRevision] = useState(0);
   const [whatsAppRevision, setWhatsAppRevision] = useState(0);
+  const [whatsAppUnread, setWhatsAppUnread] = useState(0);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<"communicate" | "assignments" | "activity">("communicate");
   const [panelOpen, setPanelOpen] = useState(false);
@@ -2201,7 +2202,8 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
             state.reload();
             setCommentRevision((revision) => revision + 1);
           }}>
-            <WhatsAppButton key={id} request={request} id={id} onClosed={() => setWhatsAppRevision((revision) => revision + 1)} />
+            <WhatsAppButton key={id} request={request} id={id} unread={whatsAppUnread} onOpened={() => setWhatsAppUnread(0)}
+              onClosed={() => setWhatsAppRevision((revision) => revision + 1)} />
           </ManualCall>}
           {queueControls ? queueControls(row) : archiveControls}
         </div>
@@ -2410,7 +2412,7 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
         </Card>}
         {callingPilot && person.role !== "marketing" && <CandidateInterviews key={id + ":" + interviewsRevision} request={request} id={id}
           canConfirm={lead(person)} canMessage={person.role === "recruiter"} />}
-        {callingPilot && person.role !== "marketing" && <WhatsAppBox key={"whatsapp:" + id + ":" + interviewsRevision + ":" + whatsAppRevision} request={request} id={id} />}
+        {callingPilot && person.role !== "marketing" && <WhatsAppBox key={"whatsapp:" + id + ":" + interviewsRevision + ":" + whatsAppRevision} request={request} id={id} onUnread={setWhatsAppUnread} />}
         <Card className="p-5">
           <h2 className="font-bold">Job applications</h2>
           {row.applications.length
