@@ -36,7 +36,7 @@ const templateNeeds: Record<string, string> = {
   interview_reminder: "Needs an upcoming interview.",
   interview_missed: "Needs a last interview marked No-show.",
   joining_reminder: "Needs a saved joining date.",
-  job_opening: "Needs an open job, no coming interview, and no job message in the last 24 hours.",
+  job_opening: "Needs an open job, no coming interview, and no job message in the last 24 hours. Not available if the candidate turned off WhatsApp job offers.",
 };
 // What the CRM did with a YES, by the template it answered.
 const yesText: Record<string, string> = {

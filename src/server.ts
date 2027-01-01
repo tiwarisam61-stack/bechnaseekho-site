@@ -59,7 +59,8 @@ export default {
           url.searchParams.toString() === "resource=resume-insights";
         if (!adminResumeCount && url.pathname !== "/crm" && !url.pathname.startsWith("/crm/") &&
           url.pathname !== "/api/careersync-crm" && url.pathname !== "/api/public/whatsapp" &&
-          url.pathname !== "/api/public/refer" && !/^\/refer\/[0-9a-f]{16}$/.test(url.pathname)) {
+          url.pathname !== "/api/public/refer" && !/^\/refer\/[0-9a-f]{16}$/.test(url.pathname) &&
+          url.pathname !== "/api/public/confirm" && !/^\/confirm\/[0-9a-f]{32}$/.test(url.pathname)) {
           return new Response("Not found.", { status: 404, headers });
         }
       }

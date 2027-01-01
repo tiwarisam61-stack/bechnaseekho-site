@@ -83,6 +83,8 @@ test("the evening before a joining date, each agreed candidate gets one WhatsApp
     await db.query("insert into crm.test_placements values($1,$2)", [joined.id, await day(0)]);
     assert.equal((await one("select public.careersync_whatsapp('prepare',$1::jsonb) x", [JSON.stringify({ actor_uid: "recruiter", id: byHand.id, key: "joining_reminder",
       language: "en", subject_id: byHand.meeting })])).state, "ready");
+    // Just before the 18:05 run, whatever time this test itself runs at.
+    await db.query("update crm.whatsapp_messages set created_at=((now() at time zone 'Asia/Kolkata')::date+time '18:00') at time zone 'Asia/Kolkata' where candidate_id=$1", [byHand.id]);
     assert.equal(await next(), null);
     assert.deepEqual([await state(silent), await state(stopped), await state(gone), await state(joined), await state(byHand)], ["consent", "stopped", undefined, undefined, undefined]);
     assert.equal(await one("select count(*)::int x from crm.whatsapp_messages where candidate_id=any($1)", [[silent.id, stopped.id, gone.id, joined.id]]), 0);

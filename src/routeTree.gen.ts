@@ -43,8 +43,10 @@ import { Route as CareersyncJobsRouteImport } from './routes/careersync.jobs'
 import { Route as CareersyncJourneyRouteImport } from './routes/careersync.journey'
 import { Route as CareersyncNotificationsRouteImport } from './routes/careersync.notifications'
 import { Route as CareersyncVerifiedRecruitersRouteImport } from './routes/careersync.verified-recruiters'
+import { Route as ConfirmCodeRouteImport } from './routes/confirm.$code'
 import { Route as CrmSplatRouteImport } from './routes/crm.$'
 import { Route as ReferCodeRouteImport } from './routes/refer.$code'
+import { Route as ApiPublicConfirmRouteImport } from './routes/api/public/confirm'
 import { Route as ApiPublicReferRouteImport } from './routes/api/public/refer'
 import { Route as ApiPublicReportErrorRouteImport } from './routes/api/public/report-error'
 import { Route as ApiPublicWhatsappRouteImport } from './routes/api/public/whatsapp'
@@ -225,6 +227,11 @@ const CareersyncVerifiedRecruitersRoute =
     path: '/verified-recruiters',
     getParentRoute: () => CareersyncRoute,
   } as any)
+const ConfirmCodeRoute = ConfirmCodeRouteImport.update({
+  id: '/confirm/$code',
+  path: '/confirm/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CrmSplatRoute = CrmSplatRouteImport.update({
   id: '/$',
   path: '/$',
@@ -233,6 +240,11 @@ const CrmSplatRoute = CrmSplatRouteImport.update({
 const ReferCodeRoute = ReferCodeRouteImport.update({
   id: '/refer/$code',
   path: '/refer/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicConfirmRoute = ApiPublicConfirmRouteImport.update({
+  id: '/api/public/confirm',
+  path: '/api/public/confirm',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicReferRoute = ApiPublicReferRouteImport.update({
@@ -308,9 +320,11 @@ export interface FileRoutesByFullPath {
   '/careersync/journey': typeof CareersyncJourneyRoute
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
+  '/confirm/$code': typeof ConfirmCodeRoute
   '/crm/$': typeof CrmSplatRoute
   '/refer/$code': typeof ReferCodeRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
+  '/api/public/confirm': typeof ApiPublicConfirmRoute
   '/api/public/refer': typeof ApiPublicReferRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
@@ -352,9 +366,11 @@ export interface FileRoutesByTo {
   '/careersync/journey': typeof CareersyncJourneyRoute
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
+  '/confirm/$code': typeof ConfirmCodeRoute
   '/crm/$': typeof CrmSplatRoute
   '/refer/$code': typeof ReferCodeRoute
   '/careersync-academy': typeof CareersyncAcademyIndexRoute
+  '/api/public/confirm': typeof ApiPublicConfirmRoute
   '/api/public/refer': typeof ApiPublicReferRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
@@ -397,9 +413,11 @@ export interface FileRoutesById {
   '/careersync/journey': typeof CareersyncJourneyRoute
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
+  '/confirm/$code': typeof ConfirmCodeRoute
   '/crm/$': typeof CrmSplatRoute
   '/refer/$code': typeof ReferCodeRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
+  '/api/public/confirm': typeof ApiPublicConfirmRoute
   '/api/public/refer': typeof ApiPublicReferRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
@@ -444,9 +462,11 @@ export interface FileRouteTypes {
     | '/careersync/journey'
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
+    | '/confirm/$code'
     | '/crm/$'
     | '/refer/$code'
     | '/careersync-academy/'
+    | '/api/public/confirm'
     | '/api/public/refer'
     | '/api/public/report-error'
     | '/api/public/whatsapp'
@@ -488,9 +508,11 @@ export interface FileRouteTypes {
     | '/careersync/journey'
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
+    | '/confirm/$code'
     | '/crm/$'
     | '/refer/$code'
     | '/careersync-academy'
+    | '/api/public/confirm'
     | '/api/public/refer'
     | '/api/public/report-error'
     | '/api/public/whatsapp'
@@ -532,9 +554,11 @@ export interface FileRouteTypes {
     | '/careersync/journey'
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
+    | '/confirm/$code'
     | '/crm/$'
     | '/refer/$code'
     | '/careersync-academy/'
+    | '/api/public/confirm'
     | '/api/public/refer'
     | '/api/public/report-error'
     | '/api/public/whatsapp'
@@ -572,7 +596,9 @@ export interface RootRouteChildren {
   ApiGoogleSheetSubmitRoute: typeof ApiGoogleSheetSubmitRoute
   ApiMockInterviewAiRoute: typeof ApiMockInterviewAiRoute
   ApiTtsRoute: typeof ApiTtsRoute
+  ConfirmCodeRoute: typeof ConfirmCodeRoute
   ReferCodeRoute: typeof ReferCodeRoute
+  ApiPublicConfirmRoute: typeof ApiPublicConfirmRoute
   ApiPublicReferRoute: typeof ApiPublicReferRoute
   ApiPublicReportErrorRoute: typeof ApiPublicReportErrorRoute
   ApiPublicWhatsappRoute: typeof ApiPublicWhatsappRoute
@@ -818,6 +844,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CareersyncVerifiedRecruitersRouteImport
       parentRoute: typeof CareersyncRoute
     }
+    '/confirm/$code': {
+      id: '/confirm/$code'
+      path: '/confirm/$code'
+      fullPath: '/confirm/$code'
+      preLoaderRoute: typeof ConfirmCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/crm/$': {
       id: '/crm/$'
       path: '/$'
@@ -830,6 +863,13 @@ declare module '@tanstack/react-router' {
       path: '/refer/$code'
       fullPath: '/refer/$code'
       preLoaderRoute: typeof ReferCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/confirm': {
+      id: '/api/public/confirm'
+      path: '/api/public/confirm'
+      fullPath: '/api/public/confirm'
+      preLoaderRoute: typeof ApiPublicConfirmRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/refer': {
@@ -988,7 +1028,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGoogleSheetSubmitRoute: ApiGoogleSheetSubmitRoute,
   ApiMockInterviewAiRoute: ApiMockInterviewAiRoute,
   ApiTtsRoute: ApiTtsRoute,
+  ConfirmCodeRoute: ConfirmCodeRoute,
   ReferCodeRoute: ReferCodeRoute,
+  ApiPublicConfirmRoute: ApiPublicConfirmRoute,
   ApiPublicReferRoute: ApiPublicReferRoute,
   ApiPublicReportErrorRoute: ApiPublicReportErrorRoute,
   ApiPublicWhatsappRoute: ApiPublicWhatsappRoute,

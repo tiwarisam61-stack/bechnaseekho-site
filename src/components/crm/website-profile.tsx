@@ -15,6 +15,8 @@ type Profile = {
   by?: string | null;
   at?: string | null;
   blocked?: string | null;
+  confirm_code?: string | null;
+  answer?: { answer: "confirmed" | "denied"; email_offers: boolean; whatsapp_offers: boolean; at: string } | null;
   start: Partial<Record<"fullName" | "phone" | "email" | "city" | "experience" | "currentCompany" | "preferredRole" |
     "preferredCities" | "expectedSalary" | "skills", string | null>>;
 };
@@ -44,8 +46,11 @@ const details = [
 ] as const;
 const fresher = (value?: string | null) => /^(fresher|no experience|0\b)/i.test(value?.trim() ?? "");
 
-const loginMessage = (name: string, email: string) => `Hello ${name}, your CareerSync and BechNaSeekho profile is ready.
+const loginMessage = (name: string, email: string, code?: string | null) => `Hello ${name.slice(0, 60)}, your CareerSync and BechNaSeekho profile is ready.
+${code ? `
+Please confirm it here with one tap: ${window.location.origin}/confirm/${code}
 
+Then log in:` : ""}
 1. Open https://www.bechnaseekho.com/login
 2. Your email: ${email}
 3. First time? Choose "Forgot password" to get a link by email and set your password. Check the Spam folder too.
@@ -56,12 +61,12 @@ Please don't share your password with anyone, including our team.
 Team Bechnaseekho`;
 
 // Copy the login steps, or send them from the company number while the candidate's 24-hour window is open.
-function LoginMessage({ id, name, email, request }: { id: string; name: string; email: string; request: typeof crmRequest }) {
+function LoginMessage({ id, name, email, code, request }: { id: string; name: string; email: string; code?: string | null; request: typeof crmRequest }) {
   const [whatsApp, setWhatsApp] = useState<{ enabled: boolean; connected: boolean; blocked: string | null; window_open: boolean; agreed: boolean }>();
   const [state, setState] = useState<"" | "sending" | "sent">("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const words = loginMessage(name, email);
+  const words = loginMessage(name, email, code);
   useEffect(() => {
     let active = true;
     // Only looks, so the candidate's messages stay unread.
@@ -162,7 +167,14 @@ export function WebsiteProfile({ id, request }: { id: string; request: typeof cr
         : "The password email could not be sent. Ask the candidate to use Forgot password on www.bechnaseekho.com/login."}
         {" "}With a Gmail address they can also choose Continue with Google.</p>
     </div>}
-    {created && profile?.email && <LoginMessage id={id} name={profile.start.fullName?.trim() || "there"} email={profile.email} request={request} />}
+    {created && profile && <div className="mt-3 rounded-lg border bg-slate-50 p-3 text-sm">
+      {!profile.answer ? <p><b>Not confirmed by the candidate yet.</b> Send the message below. It has their confirm link.</p>
+        : profile.answer.answer === "denied" ? <p className="text-red-800"><b>The candidate says they did not ask for this profile</b> ({dateTime.format(new Date(profile.answer.at))}). Don&apos;t send job offers. Tell Management, so the website account can be removed.</p>
+        : <><p className="font-semibold text-emerald-900">Confirmed from the candidate&apos;s link · {dateTime.format(new Date(profile.answer.at))}</p>
+          <p className="mt-1">Job offers by email: <b>{profile.answer.email_offers ? "Yes" : "No"}</b> · by WhatsApp: <b>{profile.answer.whatsapp_offers ? "Yes" : "No"}</b></p></>}
+      {profile.answer?.answer !== "confirmed" && <p className="mt-1 text-slate-600">Only the candidate may open the link and answer.</p>}
+    </div>}
+    {created && profile?.email && profile.answer?.answer !== "denied" && <LoginMessage id={id} code={profile.confirm_code} name={profile.start.fullName?.trim() || "there"} email={profile.email} request={request} />}
     {profile && !created && !open && !error && <p className="mt-2 text-sm text-slate-600">
       {profile.blocked ? blockedText[profile.blocked] ?? "A profile can't be created for this lead."
         : resultText[profile.state] ?? "No profile created from the CRM yet. One profile works on both websites."}
