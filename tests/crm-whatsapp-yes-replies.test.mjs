@@ -103,6 +103,8 @@ test("a YES on WhatsApp makes a lead Interested and next to call, and confirms a
     const waiting = async () => (await call("phase2_whatsapp_inbox")).some((row) => row.candidate_id === writer);
     assert.equal(await look({ peek: true }), 0);
     await write("Hello");
+    // The test database's clock has only milliseconds, so two quick messages can get the same time.
+    await db.query("update crm.whatsapp_messages set created_at=created_at-interval '1 minute' where candidate_id=$1", [writer]);
     await write("Are you there?");
     assert.deepEqual([await look({ peek: true }), await look({ peek: true }), await waiting()], [2, 2, true]);
     assert.deepEqual(await listed(), [["Are you there?", 2]], "one line for each candidate, with the count");
