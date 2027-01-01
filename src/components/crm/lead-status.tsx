@@ -6,13 +6,14 @@ type Request = typeof crmRequest;
 export type LeadCounts = { total: number; lead_statuses: Record<string, number>; call_statuses: Record<string, number> };
 
 // Worked out by the server from dials and talk time (crm.lead_stage).
-export const leadStatuses = ["Valid (Not called)", "Valid", "Contacted", "Interested", "Prospect"];
+export const leadStatuses = ["Valid (Not called)", "Valid", "Contacted", "Interested", "Prospect", "Joined"];
 const meaning: Record<string, string> = {
   "Valid (Not called)": "Not dialed yet",
   Valid: "Dialed, no talk time",
   Contacted: "Talked for less than 1 minute",
   Interested: "Talked for 1 to 3 minutes",
   Prospect: "Talked for more than 3 minutes",
+  Joined: "In Joined Candidates, not in the calling list",
 };
 const tone: Record<string, string> = {
   "Valid (Not called)": "bg-slate-100 text-slate-800",
@@ -20,6 +21,7 @@ const tone: Record<string, string> = {
   Contacted: "bg-sky-100 text-sky-900",
   Interested: "bg-emerald-100 text-emerald-900",
   Prospect: "bg-violet-100 text-violet-900",
+  Joined: "bg-blue-100 text-blue-900",
 };
 // The status a recruiter records after a call.
 export const callStatusFilters = ["Not Called", "Not Answered", "Busy", "Answered", "Callback Requested", "Interested",

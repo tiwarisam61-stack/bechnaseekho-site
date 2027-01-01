@@ -1986,7 +1986,9 @@ function Manual({ request, numbered, joined = false, own = false }: { request: R
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <Title title={joined ? "Add Joined Candidate" : numbered ? "Create lead" : "Add Candidate"} />
+      <Title title={joined ? "Add Joined Candidate" : numbered ? "Create lead" : "Add Candidate"}
+        action={joined ? <Button asChild variant="outline"><a href="/crm/joined-candidates">Back to Joined Candidates</a></Button> : undefined} />
+      {joined && <p className="mb-4 max-w-3xl text-sm text-slate-600">For someone who has already joined a company. They go straight to Joined Candidates, not to the calling list. If their number is already in the CRM, the same record is used.</p>}
       <Card className="max-w-3xl p-6">
         <form
           onSubmit={async (event) => {
@@ -1999,19 +2001,22 @@ function Manual({ request, numbered, joined = false, own = false }: { request: R
             setSaved(undefined);
             setTaken(undefined);
             try {
-              const result: { outcome: string; customer_id?: string; candidate_id?: string } = own
+              const result: { outcome: string; customer_id?: string; candidate_id?: string; candidate_name?: string } = own
                 ? await request<{ outcome: string; customer_id?: string; candidate_id?: string }>("phase2_recruiter_add_lead", input)
                 : joined
-                ? await request<{ outcome: string; customer_id?: string }>("phase2_joined_candidate_create", input)
+                ? await request<{ outcome: string; customer_id?: string; candidate_name?: string }>("phase2_joined_candidate_create", input)
                 : numbered
                   ? await request<{ outcome: string; customer_id?: string }>("create_numbered_lead", input)
                   : { outcome: await request<string>("create", input), customer_id: undefined };
-              if (result.customer_id) form.reset();
+              if (result.customer_id && result.outcome !== "already_joined") form.reset();
               if (own) setSaved(result.candidate_id);
               if (own && result.outcome === "exists") setTaken({ key: crypto.randomUUID(),
                 contact: { name: input.name, phone: input.phone, alternate_phone: input.alternate_phone, email: input.email } });
               setState({
-                created: joined && result.customer_id ? `Joined candidate saved with Candidate ID ${result.customer_id}.`
+                existing: `${result.candidate_name} (${result.customer_id}) was already in the CRM and is now in Joined Candidates. No new lead was made.`,
+                already_joined: `${result.candidate_name} (${result.customer_id}) is already in Joined Candidates.`,
+                several: "This mobile number and email belong to two different candidates in the CRM. Enter only the correct one.",
+                created: joined && result.customer_id ? `${result.candidate_name ?? "The candidate"} (${result.customer_id}) was added to Joined Candidates.`
                   : own ? `Candidate ${result.customer_id} added to your leads.`
                   : result.customer_id ? `Lead saved with Candidate ID ${result.customer_id}.` : "Candidate saved.",
                 review: "This phone or email is already in the CRM, so no second lead was made.",
@@ -2658,7 +2663,7 @@ function RecruitmentPipeline({ request, joined, canAddCandidate }: { request: Re
   const [filterError, setFilterError] = useState("");
   const rows = state.data ?? [];
   return <>
-    <Title title={joined ? "Joined Candidates" : "Interviews"} action={joined && canAddCandidate ? <Button asChild><a href="/crm/candidates/new?joined=1">Add Candidate</a></Button> : undefined} />
+    <Title title={joined ? "Joined Candidates" : "Interviews"} action={joined && canAddCandidate ? <Button asChild><a href="/crm/candidates/new?joined=1">Add joined candidate</a></Button> : undefined} />
     {!joined && <InterviewConfirmations request={request} />}
     {!joined && <Card className="mb-4 p-4">
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
