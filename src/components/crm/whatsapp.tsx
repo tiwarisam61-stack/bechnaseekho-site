@@ -18,9 +18,9 @@ type Choice = { key: string; language: "en" | "hi"; label: string; subject_id: s
 type Message = { id: string; direction: "in" | "out"; body: string; status: string; error?: string | null; answers?: string | null; sent_by?: string | null; created_at: string };
 type View = { enabled: boolean; connected: boolean; blocked: string | null; window_open: boolean; unread?: number; agreed: boolean; choices: Choice[];
   templates?: { key: string; label: string; approved: boolean }[]; messages: Message[] };
-type SendReply = { state: "sent" | "blocked" | "failed" | "unconfirmed"; reason?: string; error?: string };
+export type SendReply = { state: "sent" | "blocked" | "failed" | "unconfirmed"; reason?: string; error?: string };
 
-const blockText: Record<string, string> = {
+export const blockText: Record<string, string> = {
   off: "WhatsApp is switched off for now.",
   restricted: "This candidate can't be messaged because of their status or a restriction.",
   stopped: "This candidate asked to stop WhatsApp messages. They can start again by sending START.",

@@ -3,6 +3,7 @@ import { UserRoundPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { blockText, type SendReply } from "@/components/crm/whatsapp";
 import type { crmRequest } from "@/lib/crm-api";
 
 // The candidate's CareerSync and BechNaSeekho profile: one account for both websites.
@@ -42,6 +43,68 @@ const details = [
   ["expectedSalary", "Expected salary", 120], ["skills", "Skills (separated by commas)", 600],
 ] as const;
 const fresher = (value?: string | null) => /^(fresher|no experience|0\b)/i.test(value?.trim() ?? "");
+
+const loginMessage = (name: string, email: string) => `Hello ${name}, your CareerSync and BechNaSeekho profile is ready.
+
+1. Open https://www.bechnaseekho.com/login
+2. Your email: ${email}
+3. First time? Choose "Forgot password" to get a link by email and set your password. Check the Spam folder too.
+4. If this is a Gmail address, you can also choose "Continue with Google".
+
+Please don't share your password with anyone, including our team.
+
+Team Bechnaseekho`;
+
+// Copy the login steps, or send them from the company number while the candidate's 24-hour window is open.
+function LoginMessage({ id, name, email, request }: { id: string; name: string; email: string; request: typeof crmRequest }) {
+  const [whatsApp, setWhatsApp] = useState<{ enabled: boolean; connected: boolean; blocked: string | null; window_open: boolean; agreed: boolean }>();
+  const [state, setState] = useState<"" | "sending" | "sent">("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const words = loginMessage(name, email);
+  useEffect(() => {
+    let active = true;
+    // Only looks, so the candidate's messages stay unread.
+    request<NonNullable<typeof whatsApp>>("phase2_whatsapp", { id, peek: true }).then((view) => { if (active) setWhatsApp(view); }, () => {});
+    return () => { active = false; };
+  }, [id, request]);
+  async function copy() {
+    setError("");
+    try { await navigator.clipboard.writeText(words); setNote("Login message copied."); }
+    catch { setError("It could not be copied. Open the message below and copy it yourself."); }
+  }
+  async function send() {
+    setState("sending");
+    setNote("");
+    setError("");
+    try {
+      const reply = await request<SendReply>("phase2_whatsapp_send", { id, text: words, agreed: true });
+      // An unconfirmed message may have gone, so it is not offered again here.
+      if (reply.state === "sent" || reply.state === "unconfirmed") {
+        setState("sent");
+        setNote(reply.state === "sent" ? "Sent on CRM WhatsApp." : "WhatsApp didn't answer in time. Check CRM WhatsApp before sending again.");
+        return;
+      }
+      setError(reply.error ?? blockText[reply.reason ?? ""] ?? "The message was not sent.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "The message was not sent.");
+    }
+    setState("");
+  }
+  const ready = whatsApp?.enabled && whatsApp.connected && !whatsApp.blocked && whatsApp.window_open && whatsApp.agreed;
+  return <div className="mt-3 border-t pt-3">
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" size="sm" onClick={() => void copy()}>Copy login message</Button>
+      {ready && state !== "sent" && <Button type="button" size="sm" className="bg-emerald-600 text-white hover:bg-emerald-700"
+        disabled={state === "sending"} onClick={() => void send()}>{state === "sending" ? "Sending…" : "Send on CRM WhatsApp"}</Button>}
+    </div>
+    {whatsApp && !ready && <p className="mt-2 text-sm text-slate-600">CRM WhatsApp can send this only when the candidate has agreed to messages and wrote to us in the last 24 hours.</p>}
+    <details className="mt-2 text-sm"><summary className="cursor-pointer font-medium">See the message</summary>
+      <p className="mt-2 whitespace-pre-wrap break-words rounded-lg border bg-slate-50 p-3">{words}</p></details>
+    {note && <p role="status" className="mt-2 text-sm text-emerald-800">{note}</p>}
+    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+  </div>;
+}
 
 export function WebsiteProfile({ id, request }: { id: string; request: typeof crmRequest }) {
   const [profile, setProfile] = useState<Profile>();
@@ -99,6 +162,7 @@ export function WebsiteProfile({ id, request }: { id: string; request: typeof cr
         : "The password email could not be sent. Ask the candidate to use Forgot password on www.bechnaseekho.com/login."}
         {" "}With a Gmail address they can also choose Continue with Google.</p>
     </div>}
+    {created && profile?.email && <LoginMessage id={id} name={profile.start.fullName?.trim() || "there"} email={profile.email} request={request} />}
     {profile && !created && !open && !error && <p className="mt-2 text-sm text-slate-600">
       {profile.blocked ? blockedText[profile.blocked] ?? "A profile can't be created for this lead."
         : resultText[profile.state] ?? "No profile created from the CRM yet. One profile works on both websites."}
