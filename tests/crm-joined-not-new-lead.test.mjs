@@ -12,6 +12,7 @@ test("adding a joined candidate uses the record already in the CRM and never mak
     const insights = await migration("20261221008000_local_management_insights.sql");
     await db.exec(insights.slice(insights.indexOf("create function crm.untouched_leads"), insights.indexOf("-- The calling report for a date range")));
     await db.exec(await migration("20261227011300_local_joined_not_new_lead.sql"));
+    await db.exec(await migration("20261227011400_local_joined_for_chosen_recruiter.sql"));
 
     const day = await one("select ((now() at time zone 'Asia/Kolkata')::date-1)::text x");
     const add = (input) => operation(db, "management", "phase2_joined_candidate_create", { joined_on: day, recruiter_uid: "recruiter", company: "Synthetic Co", ...input });
@@ -42,6 +43,15 @@ test("adding a joined candidate uses the record already in the CRM and never mak
     assert.equal(fresh.outcome, "created");
     assert.equal(await one("select crm.lead_stage($1) x", [fresh.candidate_id]), "Joined");
     assert.equal(await callable(fresh.candidate_id, false), false);
+
+    // The recruiter chosen on the form sees the joining at once; contact details and the profile need an assignment.
+    const joined = async (actor) => (await one("select crm.management_joined_entries(m,'{}') x from crm.members m where uid=$1", [actor])).find((row) => row.candidate_id === fresh.candidate_id);
+    const row = await joined("recruiter");
+    assert.deepEqual([row.candidate_name, row.can_open, row.mobile, row.email], ["Synthetic New", false, null, null]);
+    assert.equal(await joined("recruiter2"), undefined);
+    assert.deepEqual([(await joined("management")).can_open, (await joined("management")).mobile], [true, "+919000000777"]);
+    await db.query("insert into crm.assignments(candidate_id,recruiter,actor,reason) values($1,'recruiter','management','test')", [fresh.candidate_id]);
+    assert.deepEqual([(await joined("recruiter")).can_open, (await joined("recruiter")).mobile], [true, "+919000000777"]);
 
     // Removing puts them back among the leads; they can be added again.
     await operation(db, "management", "phase2_joined_candidate_remove", { candidate_id: person });
