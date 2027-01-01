@@ -44,6 +44,8 @@ import { Route as CareersyncJourneyRouteImport } from './routes/careersync.journ
 import { Route as CareersyncNotificationsRouteImport } from './routes/careersync.notifications'
 import { Route as CareersyncVerifiedRecruitersRouteImport } from './routes/careersync.verified-recruiters'
 import { Route as CrmSplatRouteImport } from './routes/crm.$'
+import { Route as ReferCodeRouteImport } from './routes/refer.$code'
+import { Route as ApiPublicReferRouteImport } from './routes/api/public/refer'
 import { Route as ApiPublicReportErrorRouteImport } from './routes/api/public/report-error'
 import { Route as ApiPublicWhatsappRouteImport } from './routes/api/public/whatsapp'
 import { Route as CareersyncAcademyCoursesCourseIdRouteImport } from './routes/careersync-academy.courses.$courseId'
@@ -228,6 +230,16 @@ const CrmSplatRoute = CrmSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => CrmRoute,
 } as any)
+const ReferCodeRoute = ReferCodeRouteImport.update({
+  id: '/refer/$code',
+  path: '/refer/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicReferRoute = ApiPublicReferRouteImport.update({
+  id: '/api/public/refer',
+  path: '/api/public/refer',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicReportErrorRoute = ApiPublicReportErrorRouteImport.update({
   id: '/api/public/report-error',
   path: '/api/public/report-error',
@@ -297,7 +309,9 @@ export interface FileRoutesByFullPath {
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
   '/crm/$': typeof CrmSplatRoute
+  '/refer/$code': typeof ReferCodeRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
+  '/api/public/refer': typeof ApiPublicReferRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/careersync-academy/courses/$courseId': typeof CareersyncAcademyCoursesCourseIdRouteWithChildren
@@ -339,7 +353,9 @@ export interface FileRoutesByTo {
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
   '/crm/$': typeof CrmSplatRoute
+  '/refer/$code': typeof ReferCodeRoute
   '/careersync-academy': typeof CareersyncAcademyIndexRoute
+  '/api/public/refer': typeof ApiPublicReferRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/careersync/blogs/$slug': typeof CareersyncBlogsSlugRoute
@@ -382,7 +398,9 @@ export interface FileRoutesById {
   '/careersync/notifications': typeof CareersyncNotificationsRoute
   '/careersync/verified-recruiters': typeof CareersyncVerifiedRecruitersRoute
   '/crm/$': typeof CrmSplatRoute
+  '/refer/$code': typeof ReferCodeRoute
   '/careersync-academy/': typeof CareersyncAcademyIndexRoute
+  '/api/public/refer': typeof ApiPublicReferRoute
   '/api/public/report-error': typeof ApiPublicReportErrorRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/careersync-academy/courses/$courseId': typeof CareersyncAcademyCoursesCourseIdRouteWithChildren
@@ -427,7 +445,9 @@ export interface FileRouteTypes {
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
     | '/crm/$'
+    | '/refer/$code'
     | '/careersync-academy/'
+    | '/api/public/refer'
     | '/api/public/report-error'
     | '/api/public/whatsapp'
     | '/careersync-academy/courses/$courseId'
@@ -469,7 +489,9 @@ export interface FileRouteTypes {
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
     | '/crm/$'
+    | '/refer/$code'
     | '/careersync-academy'
+    | '/api/public/refer'
     | '/api/public/report-error'
     | '/api/public/whatsapp'
     | '/careersync/blogs/$slug'
@@ -511,7 +533,9 @@ export interface FileRouteTypes {
     | '/careersync/notifications'
     | '/careersync/verified-recruiters'
     | '/crm/$'
+    | '/refer/$code'
     | '/careersync-academy/'
+    | '/api/public/refer'
     | '/api/public/report-error'
     | '/api/public/whatsapp'
     | '/careersync-academy/courses/$courseId'
@@ -548,6 +572,8 @@ export interface RootRouteChildren {
   ApiGoogleSheetSubmitRoute: typeof ApiGoogleSheetSubmitRoute
   ApiMockInterviewAiRoute: typeof ApiMockInterviewAiRoute
   ApiTtsRoute: typeof ApiTtsRoute
+  ReferCodeRoute: typeof ReferCodeRoute
+  ApiPublicReferRoute: typeof ApiPublicReferRoute
   ApiPublicReportErrorRoute: typeof ApiPublicReportErrorRoute
   ApiPublicWhatsappRoute: typeof ApiPublicWhatsappRoute
 }
@@ -799,6 +825,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CrmSplatRouteImport
       parentRoute: typeof CrmRoute
     }
+    '/refer/$code': {
+      id: '/refer/$code'
+      path: '/refer/$code'
+      fullPath: '/refer/$code'
+      preLoaderRoute: typeof ReferCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/refer': {
+      id: '/api/public/refer'
+      path: '/api/public/refer'
+      fullPath: '/api/public/refer'
+      preLoaderRoute: typeof ApiPublicReferRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/report-error': {
       id: '/api/public/report-error'
       path: '/api/public/report-error'
@@ -948,6 +988,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGoogleSheetSubmitRoute: ApiGoogleSheetSubmitRoute,
   ApiMockInterviewAiRoute: ApiMockInterviewAiRoute,
   ApiTtsRoute: ApiTtsRoute,
+  ReferCodeRoute: ReferCodeRoute,
+  ApiPublicReferRoute: ApiPublicReferRoute,
   ApiPublicReportErrorRoute: ApiPublicReportErrorRoute,
   ApiPublicWhatsappRoute: ApiPublicWhatsappRoute,
 }

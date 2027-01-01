@@ -284,7 +284,7 @@ function TargetEditor({ request, recruiters, onSaved }: { request: Request; recr
 type SourceRow = { source: string; leads: number; contacted: number; connected: number; interested: number; interviews: number; joined: number };
 const sourceNames: Record<string, string> = {
   registration: "Website registration", firebase: "Website account", import: "Spreadsheet import",
-  manual: "Added manually", resume: "Resume upload", reviewed: "Merged duplicate", unknown: "Not recorded",
+  manual: "Added manually", referral: "Referred by a friend", resume: "Resume upload", reviewed: "Merged duplicate", unknown: "Not recorded",
 };
 const sourceName = (source: string) => sourceNames[source] ?? source.replace(/_/g, " ");
 

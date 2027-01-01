@@ -40,6 +40,7 @@ import { ProblemReports } from "@/components/crm/problem-reports";
 import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails, WeeklyProgress } from "@/components/crm/recruiter-work";
 import { RefusalFields } from "@/components/crm/refusals";
 import { BackupStatus, BackupWarning } from "@/components/crm/backup";
+import { ReferAFriend, Referrals } from "@/components/crm/referrals";
 import { UnknownNumbers, UnknownNumbersNotice } from "@/components/crm/whatsapp-unknown";
 import { reminderText, WhatsAppAlerts, WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
 import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
@@ -409,6 +410,7 @@ function CrmEmployeeWorkspace({
     ...(person.role === "management"
       ? ([["/crm/settings", "Settings & Audit", ShieldCheck]] as const)
       : []),
+    ...(callingPilot && person.role !== "marketing" ? ([["/crm/referrals", "Referrals", UserPlus]] as NavItem[]) : []),
     ...(callingPilot && lead(person) ? ([["/crm/real-time", "Real Time Panel", Activity]] as const) : []),
     ...(callingPilot && lead(person) ? ([["/crm/dialer-report", "Dialer report", BarChart3]] as const) : []),
     ...(callingPilot && lead(person) ? ([["/crm/untouched-leads", "Untouched leads", AlarmClock]] as const) : []),
@@ -490,6 +492,8 @@ function CrmEmployeeWorkspace({
     content = <PendingWork request={request} />;
   } else if (path === "/crm/lead-requests" && callingPilot && person.role === "management") {
     content = <LeadRequests request={request} />;
+  } else if (path === "/crm/referrals" && callingPilot && person.role !== "marketing") {
+    content = <Referrals request={request} />;
   } else if (path === "/crm/whatsapp-unknown" && callingPilot && person.role === "management") {
     content = <UnknownNumbers request={request} />;
   } else if (path === "/crm/candidates/new" && callingPilot && person.role === "recruiter") {
@@ -2450,6 +2454,7 @@ function Profile({ request, person, id, queueControls, onRejected, onScheduled }
               ))
             : message("No linked applications.")}
         </Card>
+        {callingPilot && person.role !== "marketing" && <ReferAFriend key={"refer:" + id} request={request} id={id} />}
         {person.role !== "recruiter" && row.sources && <Card className="p-5">
           <h2 className="font-bold">Sources</h2>
           {row.sources.map((source, index) => (
