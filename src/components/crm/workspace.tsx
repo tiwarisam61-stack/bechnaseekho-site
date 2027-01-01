@@ -2831,6 +2831,32 @@ function AllInterviews({ request }: { request: Request }) {
 
 const interviewScheduledOption = "Interview Scheduled";
 
+const isUpcoming = (row: InterviewRow) => !row.joined_on && new Date(row.interview_at).getTime() > Date.now();
+
+// Asked before a second interview is booked, so a change of time does not leave the old interview behind.
+function UpcomingInterviewChoice({ rows, onMove, onSeparate }: { rows: InterviewRow[]; onMove: (row: InterviewRow) => void; onSeparate: () => void }) {
+  return <div className="mt-3 grid gap-3 rounded-lg bg-amber-50 p-4 text-sm ring-1 ring-amber-200" role="group" aria-label="Interview already booked">
+    <p className="font-semibold">This candidate already has an interview booked.</p>
+    {rows.map((row) => <div key={row.id} className="flex flex-wrap items-center justify-between gap-2">
+      <span>{row.company} · {row.role_title}<br />{interviewTime.format(new Date(row.interview_at))} IST</span>
+      <Button type="button" size="sm" onClick={() => onMove(row)}>Change its time</Button>
+    </div>)}
+    <Button className="w-fit" type="button" size="sm" variant="outline" onClick={onSeparate}>Book a separate interview</Button>
+  </div>;
+}
+
+function UpcomingInterviewCheck({ request, id, onMove, onSeparate }: {
+  request: Request; id: string; onMove: (row: InterviewRow) => void; onSeparate: () => void;
+}) {
+  const state = useLoad<InterviewRow[]>(request, "phase2_candidate_interviews", JSON.stringify({ id }));
+  const rows = (state.data ?? []).filter(isUpcoming);
+  const none = Boolean(state.data) && rows.length === 0;
+  useEffect(() => { if (none) onSeparate(); }, [none]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (state.error) return <div className="grid gap-2 text-sm"><p className="text-red-700" role="alert">{errorText(state.error)}</p>
+    <Button className="w-fit" type="button" size="sm" variant="outline" onClick={state.reload}>Try again</Button></div>;
+  return rows.length ? <UpcomingInterviewChoice rows={rows} onMove={onMove} onSeparate={onSeparate} /> : message("Checking booked interviews…");
+}
+
 // Books the interview through phase2_interview_schedule; the server checks access and records the audit.
 // While the interview is upcoming the candidate leaves the calling queue and My Candidates and shows in Interviews.
 function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onScheduled }: {
@@ -2844,15 +2870,19 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
   const [opening, setOpening] = useState<Requirement>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // Undecided until the candidate's booked interviews are known: move one of them, or book a new one.
+  const [target, setTarget] = useState<InterviewRow | "new">();
+  const moving = target === "new" ? undefined : target;
+  useEffect(() => {
+    if (open) { setDay(undefined); setTime(""); setCompany(""); setRole(""); setOpening(undefined); setError(""); setTarget(undefined); }
+  }, [open]);
   const now = callbackBookingWindow(new Date());
   const chosenDate = day && callbackCalendarDate(day);
   const isToday = chosenDate === now.day;
   const canSave = !!chosenDate && chosenDate >= now.day && chosenDate <= now.lastDay && !!time &&
-    (!isToday || time > now.time) && (Boolean(opening) || (!!company && role.trim().length > 0));
+    (!isToday || time > now.time) && (Boolean(moving) || Boolean(opening) || (!!company && role.trim().length > 0));
   function toggle(next: boolean) {
-    if (saving) return;
-    if (next) { setDay(undefined); setTime(""); setCompany(""); setRole(""); setOpening(undefined); setError(""); }
-    onOpenChange(next);
+    if (!saving) onOpenChange(next);
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -2860,8 +2890,9 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
     setSaving(true);
     setError("");
     try {
-      await request("phase2_interview_schedule", opening
-        ? { id, requirement_id: opening.id, company: opening.company, role_title: opening.role_title, interview_at: `${chosenDate}T${time}` }
+      await request("phase2_interview_schedule", moving
+        ? { id, interview_id: moving.id, company: moving.company, role_title: moving.role_title, interview_at: `${chosenDate}T${time}` }
+        : opening ? { id, requirement_id: opening.id, company: opening.company, role_title: opening.role_title, interview_at: `${chosenDate}T${time}` }
         : { id, company, role_title: role.trim(), interview_at: `${chosenDate}T${time}` });
       onOpenChange(false);
       onScheduled();
@@ -2874,10 +2905,12 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
   return <Dialog open={open} onOpenChange={toggle}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
       <DialogHeader>
-        <DialogTitle>Schedule interview</DialogTitle>
+        <DialogTitle>{moving ? "Reschedule interview" : "Schedule interview"}</DialogTitle>
         <DialogDescription>{name} will move to Interviews and leave the calling queue until the interview time.</DialogDescription>
       </DialogHeader>
-      <form className="grid gap-3" onSubmit={(event) => void save(event)}>
+      {open && !target && <UpcomingInterviewCheck request={request} id={id} onMove={setTarget} onSeparate={() => setTarget("new")} />}
+      {target && <form className="grid gap-3" onSubmit={(event) => void save(event)}>
+        {moving && <p className="text-sm">{moving.company} · {moving.role_title}. Now booked for {interviewTime.format(new Date(moving.interview_at))} IST.</p>}
         <Suspense fallback={message("Loading calendar…")}>
           <CallbackCalendar mode="single" selected={day} today={now.calendarDay} defaultMonth={day ?? now.calendarDay}
             captionLayout="dropdown" startMonth={now.calendarDay} endMonth={now.lastCalendarDay}
@@ -2893,8 +2926,8 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
             ))}
           </select>
         </label>
-        {open && <OpeningPicker request={request} value={opening?.id ?? ""} disabled={saving} onChange={setOpening} />}
-        {!opening && <>
+        {open && !moving && <OpeningPicker request={request} value={opening?.id ?? ""} disabled={saving} onChange={setOpening} />}
+        {!opening && !moving && <>
         <label className="grid gap-1 text-sm font-medium">
           Company
           <select className={selectStyle} required value={company} disabled={saving} onChange={(event) => setCompany(event.target.value)}>
@@ -2910,9 +2943,9 @@ function ScheduleInterviewDialog({ request, id, name, open, onOpenChange, onSche
         {open && <CandidateNoShowCheck request={request} id={id} />}
         {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
         <Button type="submit" className="bg-emerald-600 text-white hover:bg-emerald-700" disabled={!canSave || saving}>
-          {saving ? "Scheduling…" : "Schedule interview"}
+          {saving ? "Saving…" : moving ? "Save new time" : "Schedule interview"}
         </Button>
-      </form>
+      </form>}
     </DialogContent>
   </Dialog>;
 }
@@ -2966,6 +2999,7 @@ function CandidateInterviews({ request, id, canConfirm, canMessage }: { request:
   const state = useLoad<InterviewRow[]>(request, "phase2_candidate_interviews", JSON.stringify({ id }));
   const [editing, setEditing] = useState<InterviewRow>();
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [opening, setOpening] = useState<Requirement>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -2979,29 +3013,31 @@ function CandidateInterviews({ request, id, canConfirm, canMessage }: { request:
     setFeedback("");
     setError("");
     try {
-      const fields = Object.fromEntries(new FormData(event.currentTarget));
+      const fields: Record<string, FormDataEntryValue> = Object.fromEntries(new FormData(event.currentTarget));
       await request(operation, { id, ...fields, interview_id: interviewId,
         ...(operation === "phase2_interview_schedule" && opening && !interviewId
           ? { requirement_id: opening.id, company: opening.company, role_title: opening.role_title } : {}) });
       setOpening(undefined);
-      setFeedback(operation === "phase2_interview_joined" ? "Joining confirmed and recruiter credited." : "Interview saved.");
+      setFeedback(operation === "phase2_interview_joined" ? "Joining confirmed and recruiter credited."
+        : (interviewId ? "Interview moved to " : "New interview saved for ") + interviewTime.format(new Date(fields.interview_at + ":00+05:30")) + " IST.");
       setScheduleOpen(false);
       setEditing(undefined);
       state.reload();
     } catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
-  return <Card className="p-5">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-bold">Interviews and joining</h2>
-      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
-        setEditing(undefined);
-        setScheduleOpen(!scheduleOpen || Boolean(editing));
-      }}>Schedule interview</Button>
-    </div>
-    {scheduleOpen && <form key={editing?.id ?? "new"} className="mt-3 grid gap-3 sm:grid-cols-2"
+  const upcoming = (state.data ?? []).filter(isUpcoming);
+  function show(row?: InterviewRow) {
+    setEditing(row);
+    setAsking(false);
+    setScheduleOpen(true);
+    setFeedback("");
+    setError("");
+  }
+  const form = <form key={editing?.id ?? "new"} className="mt-3 grid gap-3 sm:grid-cols-2"
       onSubmit={(event) => void save(event, "phase2_interview_schedule", editing?.id)}>
       {!editing && <div className="sm:col-span-2"><OpeningPicker request={request} value={opening?.id ?? ""} disabled={busy} onChange={setOpening} /></div>}
+      {editing && <p className="font-semibold sm:col-span-2">New time for this interview</p>}
       {(editing || !opening) && <>
       <label className="grid gap-1 text-sm">Company<Input name="company" maxLength={120} required defaultValue={editing?.company} /></label>
       <label className="grid gap-1 text-sm">Role<Input name="role_title" maxLength={120} required defaultValue={editing?.role_title} /></label>
@@ -3011,8 +3047,25 @@ function CandidateInterviews({ request, id, canConfirm, canMessage }: { request:
           defaultValue={initial ? `${initial.day}T${initial.time}` : undefined} />
       </label>
       <NoShowCheck count={state.data?.[0]?.no_shows} />
-      <Button className="self-end" type="submit" disabled={busy}>Save interview</Button>
-    </form>}
+      <div className="flex gap-2 self-end">
+        <Button type="submit" disabled={busy}>{editing ? "Save new time" : "Save interview"}</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => { setScheduleOpen(false); setEditing(undefined); setError(""); }}>Cancel</Button>
+      </div>
+      {error && <p className="text-sm text-red-700 sm:col-span-2" role="alert">{error}</p>}
+    </form>;
+  return <Card className="p-5">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-bold">Interviews and joining</h2>
+      <Button type="button" size="sm" variant="outline" disabled={busy || !state.data} onClick={() => {
+        if (scheduleOpen && !editing) return setScheduleOpen(false);
+        if (!upcoming.length) return show();
+        setEditing(undefined);
+        setScheduleOpen(false);
+        setAsking(!asking);
+      }}>Schedule interview</Button>
+    </div>
+    {asking && upcoming.length > 0 && <UpcomingInterviewChoice rows={upcoming} onMove={show} onSeparate={() => show()} />}
+    {scheduleOpen && !editing && form}
     {state.pending ? message("Loading interviews…") : state.error ? message(state.error) : state.data?.length ? (
       <ul className="mt-3 divide-y">
         {state.data.map((row) => <li key={row.id} className="py-3 text-sm">
@@ -3031,10 +3084,8 @@ function CandidateInterviews({ request, id, canConfirm, canMessage }: { request:
               {new Date(row.interview_at).getTime() <= Date.now() &&
                 <InterviewOutcomeForm request={request} row={row} onSaved={() => { setFeedback("Interview outcome saved."); state.reload(); }} />}
               {row.outcome === "Selected" && <JoiningPlan request={request} interviewId={row.id} plan={row.joining} onSaved={state.reload} />}
-              <Button className="w-fit" type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
-                setEditing(row);
-                setScheduleOpen(true);
-              }}>Reschedule</Button>
+              {scheduleOpen && editing?.id === row.id ? form
+                : <Button className="w-fit" type="button" size="sm" variant="outline" disabled={busy} onClick={() => show(row)}>Reschedule</Button>}
               {canMessage && new Date(row.interview_at).getTime() > Date.now() && <div className="flex flex-wrap items-center gap-2">
                 <SendDetails request={request} id={id} details={{ interview_id: row.id }} label="Send interview details on WhatsApp" /></div>}
               {canConfirm && new Date(row.interview_at).getTime() <= Date.now() && row.outcome !== "Rejected" && row.outcome !== "No-show" && (
@@ -3052,7 +3103,7 @@ function CandidateInterviews({ request, id, canConfirm, canMessage }: { request:
       </ul>
     ) : message("No interviews recorded.")}
     {feedback && <p className="mt-2 text-sm" role="status">{feedback}</p>}
-    {error && <p className="mt-2 text-sm text-red-700" role="alert">{error}</p>}
+    {error && !scheduleOpen && <p className="mt-2 text-sm text-red-700" role="alert">{error}</p>}
   </Card>;
 }
 
