@@ -840,10 +840,20 @@ function RealTimePanel({ request }: { request: Request }) {
 type TodayEntry = {
   id?: string; candidate_id: string; candidate_code: string; candidate_name: string;
   scheduled_at?: string; interview_at?: string; company?: string; role_title?: string; confirmation?: string | null;
+  reminder?: string;
   expected_on?: string | null; no_shows?: number;
 };
 type TodayPanel = { day: string; callbacks: TodayEntry[]; interviews: TodayEntry[]; outcomes_due: TodayEntry[];
   joinings_due?: TodayEntry[]; no_shows_due?: TodayEntry[] };
+// What happened to last evening's automatic WhatsApp reminder, when the candidate has not said yes or no.
+const unanswered = "WhatsApp reminder sent, no reply. Call them.";
+const reminderText: Record<string, string> = {
+  sending: unanswered, sent: unanswered, delivered: unanswered, read: "WhatsApp reminder read, no reply. Call them.",
+  replied: "They replied on WhatsApp, but not a plain YES. Read the reply.",
+  consent: "No WhatsApp reminder: they have not agreed to messages. Call them.",
+  stopped: "No WhatsApp reminder: they sent STOP. Call them.",
+  not_sent: "The WhatsApp reminder did not go. Call them.",
+};
 const joiningDay = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: callbackTimeZone });
 const todayTime = new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: callbackTimeZone });
 
@@ -881,7 +891,8 @@ function RecruiterToday({ request }: { request: Request }) {
         }, "bg-blue-50")}
         {section("Interviews today", data.interviews, "No interviews today.", (row) => <>
           {row.interview_at && todayTime.format(new Date(row.interview_at))} IST · {row.company} · {row.role_title}
-          <div className="mt-1"><InterviewAnswer answer={row.confirmation} /></div></>, "bg-emerald-50")}
+          <div className="mt-1"><InterviewAnswer answer={row.confirmation} /></div>
+          {!row.confirmation && row.reminder && <p className="mt-1 text-xs text-amber-900">{reminderText[row.reminder] ?? reminderText.not_sent}</p>}</>, "bg-emerald-50")}
         {section("Awaiting interview outcome", data.outcomes_due, "All interview outcomes are recorded.", (row) => <>
           {row.interview_at && interviewTime.format(new Date(row.interview_at))} · {row.company}
           <span className="ml-1 text-xs text-amber-900">Open to record the outcome</span></>,

@@ -139,7 +139,17 @@ In the Meta app, open WhatsApp, Configuration:
 - At most 4 templates to one candidate in 24 hours, and not the same message twice in 12 hours.
 - Typed messages only within 24 hours of the candidate's last message.
 - Sending stops at the monthly limit. There is no bulk sending.
+- The interview reminder can go out by itself the evening before, if Management starts it in Settings & Audit (see below).
 - Photos and files sent by candidates are not shown in the CRM.
+
+## Automatic interview reminder
+
+Off until Management chooses **Start reminders**. Between 6:00 and 8:30 PM IST it sends the "Interview reminder" template for tomorrow's
+interviews, once for each interview time, with every rule above. It skips candidates who are not coming and those who got the same
+time by hand in the last 12 hours. The recruiter's Today card shows who did not answer. Bundle the job into the CRM's Netlify package,
+next to `crm-nightly-backup.mjs`:
+
+    esbuild scripts/crm-whatsapp/reminders.mjs --bundle --platform=node --format=esm --outfile=<package>/functions/crm-whatsapp-reminders.mjs
 
 ## When a candidate replies YES
 

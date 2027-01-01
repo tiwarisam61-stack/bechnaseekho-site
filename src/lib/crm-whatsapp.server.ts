@@ -6,8 +6,9 @@ import { hostedCrmStagingEnabled } from "./crm-hosted-staging.server.ts";
 
 type Rpc = (action: string, input: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { code?: string } | null }>;
 type Result = { body: unknown; status?: number };
+type Ready = { state: string; message_id: string; phone: string; text?: string | null; meta_name?: string; language?: string; params?: string[] };
 
-function config(env = process.env) {
+function connection(env = process.env) {
   const phoneNumberId = env.CRM_WHATSAPP_PHONE_NUMBER_ID?.trim() ?? "";
   const token = env.CRM_WHATSAPP_ACCESS_TOKEN?.trim() ?? "";
   const appSecret = env.CRM_WHATSAPP_APP_SECRET?.trim() ?? "";
@@ -18,10 +19,10 @@ function config(env = process.env) {
   return { phoneNumberId, token, appSecret, verifyToken, version };
 }
 
-export const whatsAppConfigured = () => Boolean(config());
+export const whatsAppConfigured = () => Boolean(connection());
 
 export async function sendWhatsApp(actorUid: string, input: Record<string, unknown>, rpc: Rpc): Promise<Result> {
-  const settings = config();
+  const settings = connection();
   if (!settings) return { body: { state: "blocked", reason: "off" } };
   const { data, error } = await rpc("prepare", {
     actor_uid: actorUid, id: input.id, key: input.key, language: input.language, subject_id: input.subject_id,
@@ -30,9 +31,33 @@ export async function sendWhatsApp(actorUid: string, input: Record<string, unkno
   if (error?.code === "42501") return { body: { error: "You do not have access to this operation." }, status: 403 };
   if (error?.code?.startsWith("22") || error?.code?.startsWith("23")) return { body: { error: "Review the submitted fields." }, status: 400 };
   if (error) return { body: { error: "The CRM service is unavailable." }, status: 503 };
-  const message = data as { state: string; message_id: string; phone: string; text?: string | null; meta_name?: string; language?: string; params?: string[] };
+  const message = data as Ready;
   if (message.state !== "ready") return { body: data };
+  return { body: await deliver(settings, message, rpc) };
+}
 
+/** The reminders that are due, one after another. A run stops early so that it ends within Netlify's 30 seconds. */
+export async function sendDueReminders(rpc: Rpc, clock = Date.now) {
+  const settings = connection();
+  const result = { state: "ok", sent: 0, failed: 0, unconfirmed: 0 };
+  if (!settings) return { ...result, state: "not connected" };
+  const started = clock();
+  let failures = 0;
+  // Two refusals in a row point to the connection or billing, not to the candidates.
+  while (clock() - started < 10_000 && failures < 2) {
+    const { data, error } = await rpc("reminder", {});
+    if (error) return { ...result, state: "error" };
+    const message = data as Ready | null;
+    if (message?.state !== "ready") break;
+    const { state } = await deliver(settings, message, rpc);
+    result[state] += 1;
+    failures = state === "failed" ? failures + 1 : 0;
+  }
+  return result;
+}
+
+async function deliver(settings: NonNullable<ReturnType<typeof connection>>, message: Ready, rpc: Rpc):
+  Promise<{ state: "sent" | "failed" | "unconfirmed"; error?: string }> {
   let reply: { messages?: { id?: string }[]; error?: { code?: number } } | null = null;
   let failed = false;
   try {
@@ -59,13 +84,13 @@ export async function sendWhatsApp(actorUid: string, input: Record<string, unkno
   const wa_id = reply?.messages?.[0]?.id;
   if (wa_id) {
     await rpc("status", { message_id: message.message_id, wa_id, status: "sent" });
-    return { body: { state: "sent" } };
+    return { state: "sent" };
   }
-  if (!failed) return { body: { state: "unconfirmed" } };
+  if (!failed) return { state: "unconfirmed" };
   const code = reply?.error?.code;
   console.warn("[crm-whatsapp] Meta refused a message, code", code ?? "unknown");
   await rpc("status", { message_id: message.message_id, status: "failed", error: metaError(code) });
-  return { body: { state: "failed", error: metaError(code) } };
+  return { state: "failed", error: metaError(code) };
 }
 
 function metaError(code?: number) {
@@ -86,7 +111,7 @@ const same = (a: string, b: string) => {
 
 /** Meta's one-time check of the webhook address. */
 export function verifyWhatsAppWebhook(url: URL): Response {
-  const settings = config();
+  const settings = connection();
   const challenge = url.searchParams.get("hub.challenge") ?? "";
   if (!settings || url.searchParams.get("hub.mode") !== "subscribe" || !/^[\w-]{1,200}$/.test(challenge) ||
     !same(url.searchParams.get("hub.verify_token") ?? "", settings.verifyToken)) return new Response("Forbidden", { status: 403 });
@@ -102,7 +127,7 @@ type Change = { value?: {
 
 /** Delivery notices and replies. Only bodies signed with the app secret are read. */
 export async function receiveWhatsAppWebhook(request: Request, rpc: Rpc): Promise<Response> {
-  const settings = config();
+  const settings = connection();
   if (!settings) return new Response("Not found", { status: 404 });
   if (Number(request.headers.get("Content-Length")) > 3_000_000) return new Response("Too large", { status: 413 });
   const raw = Buffer.from(await request.arrayBuffer());

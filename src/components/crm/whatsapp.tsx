@@ -281,7 +281,8 @@ export function WhatsAppReplies({ request }: { request: Request }) {
   </Card>;
 }
 
-type Settings = { enabled: boolean; connected: boolean; monthly_limit: number; used: number };
+type Settings = { enabled: boolean; connected: boolean; monthly_limit: number; used: number; auto_reminder?: boolean;
+  reminders?: { sent: number; not_sent: number } };
 
 export function WhatsAppSettings({ request }: { request: Request }) {
   const [data, setData] = useState<Settings>();
@@ -306,6 +307,17 @@ export function WhatsAppSettings({ request }: { request: Request }) {
         <Button type="button" variant={data.enabled ? "outline" : "default"} disabled={busy || (!data.connected && !data.enabled)}
           onClick={() => void run({ enabled: !data.enabled })}>{data.enabled ? "Switch off" : "Switch on"}</Button>
       </form>
+      {data.auto_reminder !== undefined && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm">
+        <div className="min-w-0 max-w-2xl flex-1">
+          <h3 className="font-semibold">Automatic interview reminder: {!data.auto_reminder ? "off" : data.enabled ? "on" : "waiting, because WhatsApp is off"}</h3>
+          <p className="text-slate-600">Between 6:00 and 8:30 PM, tomorrow's interview candidates get the Interview reminder message. It goes only to
+            candidates who agreed to WhatsApp messages, and each message counts in the monthly limit.</p>
+          {data.reminders && data.reminders.sent + data.reminders.not_sent > 0 &&
+            <p className="mt-1">Last 24 hours: <b className="tabular-nums">{data.reminders.sent}</b> sent, <b className="tabular-nums">{data.reminders.not_sent}</b> not sent.</p>}
+        </div>
+        <Button type="button" variant={data.auto_reminder ? "outline" : "default"} disabled={busy} onClick={() => void run({ auto_reminder: !data.auto_reminder })}>
+          {data.auto_reminder ? "Stop reminders" : "Start reminders"}</Button>
+      </div>}
     </>}
     {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
   </Card>;

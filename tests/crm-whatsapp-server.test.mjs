@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { receiveWhatsAppWebhook, sendWhatsApp, verifyWhatsAppWebhook, whatsAppConfigured } from "../src/lib/crm-whatsapp.server.ts";
+import { receiveWhatsAppWebhook, sendDueReminders, sendWhatsApp, verifyWhatsAppWebhook, whatsAppConfigured } from "../src/lib/crm-whatsapp.server.ts";
 
 const env = {
   CRM_HOSTED_STAGING: "true", FIREBASE_PROJECT_ID: "careersync-crm-staging", CRM_FIREBASE_CHECK_ACCOUNT: "true",
@@ -48,6 +48,22 @@ test("WhatsApp sends through Meta only when connected, and reads only signed not
   const messages = sent.length;
   assert.deepEqual((await sendWhatsApp("r", { id: "c" }, rpc)).body, prepared);
   assert.equal(sent.length, messages);
+
+  // Reminders go out one by one until none is due, time is up or Meta refuses two in a row.
+  let due = 3;
+  const queue = async (action, input) => { calls.push([action, input]);
+    return { data: action !== "reminder" ? true : due-- > 0 ? { state: "ready", message_id: "a" + due, phone: "+919000000002", meta_name: "careersync_interview_reminder_v2", language: "en", params: ["A"] } : null, error: null }; };
+  answer = () => Response.json({ messages: [{ id: "wamid.r" }] });
+  assert.deepEqual(await sendDueReminders(queue), { state: "ok", sent: 3, failed: 0, unconfirmed: 0 });
+  assert.equal(sent.at(-1).body.template.name, "careersync_interview_reminder_v2");
+  answer = () => Response.json({ error: { code: 190 } }, { status: 401 });
+  due = 9;
+  assert.deepEqual(await sendDueReminders(queue), { state: "ok", sent: 0, failed: 2, unconfirmed: 0 });
+  assert.equal(due, 7, "the rest wait for the next run");
+  let now = 0;
+  answer = () => Response.json({ messages: [{ id: "wamid.r" }] });
+  assert.equal((await sendDueReminders(queue, () => (now += 4_000))).sent, 2);
+  assert.equal((await sendDueReminders(async () => ({ data: null, error: { code: "500" } }))).state, "error");
 
   const address = (token) => new URL("https://crm.example/api/public/whatsapp?hub.mode=subscribe&hub.challenge=12345&hub.verify_token=" + token);
   assert.equal(await verifyWhatsAppWebhook(address(env.CRM_WHATSAPP_VERIFY_TOKEN)).text(), "12345");
