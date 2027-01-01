@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { CrmLoader } from "@/components/crm/crm-loader";
+import { reminderText } from "@/components/crm/whatsapp";
 import type { crmRequest } from "@/lib/crm-api";
 
 // Selected candidates until they join, and the check before booking someone who has missed interviews.
@@ -85,6 +86,7 @@ type Selected = {
   interview_id: string; candidate_id: string; candidate_name: string; candidate_code?: string; recruiter: string; company: string; role_title: string;
   expected_on?: string | null; salary?: string | null; reason?: string | null; note?: string | null; date_changes?: number | null;
   call_due?: string | null; stage: "no_date" | "due" | "upcoming" | "waiting" | "backed_out"; risks: string[];
+  reminder?: string;
 };
 const stages = [
   ["due", "Call now", "A reminder call is due before their joining date."],
@@ -132,6 +134,7 @@ export function SelectedCandidates({ request, recruiter }: { request: Request; r
                 {row.candidate_code && <span className="ml-1 text-xs text-slate-600">{row.candidate_code}</span>}
                 <p className="text-slate-600">{[row.company, row.role_title, !recruiter && row.recruiter].filter(Boolean).join(" · ")}</p>
                 {row.risks.map((risk) => <span key={risk} className="mr-1 mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">{risk}</span>)}
+                {row.reminder && <p className={"mt-1 text-xs " + (row.reminder === "yes" ? "font-medium text-emerald-800" : "text-amber-900")}>{reminderText[row.reminder] ?? reminderText.not_sent}</p>}
               </div>
               <JoiningPlan request={request} interviewId={row.interview_id} onSaved={() => void load()}
                 plan={{ ...row, status: row.stage === "backed_out" ? "Backed out" : "Expected" }} />

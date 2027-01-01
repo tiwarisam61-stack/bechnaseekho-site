@@ -41,7 +41,7 @@ import { LeadRequests, LeadRequestsNotice, PendingWork, RequestLead, SendDetails
 import { RefusalFields } from "@/components/crm/refusals";
 import { BackupStatus, BackupWarning } from "@/components/crm/backup";
 import { UnknownNumbers, UnknownNumbersNotice } from "@/components/crm/whatsapp-unknown";
-import { WhatsAppAlerts, WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
+import { reminderText, WhatsAppAlerts, WhatsAppBox, WhatsAppButton, WhatsAppReplies, WhatsAppSettings } from "@/components/crm/whatsapp";
 import { CandidateNoShowCheck, JoiningPlan, NoShowCheck, SelectedCandidates, type JoiningPlanData } from "@/components/crm/selected";
 import { LeadContacts, MissingDetails, PinnedNote, type PinnedNoteValue } from "@/components/crm/lead-extras";
 import { HiringFunnel, JoiningFollowups, OpeningPicker, RequirementsBoard, type Requirement } from "@/components/crm/hiring-pipeline";
@@ -845,15 +845,6 @@ type TodayEntry = {
 };
 type TodayPanel = { day: string; callbacks: TodayEntry[]; interviews: TodayEntry[]; outcomes_due: TodayEntry[];
   joinings_due?: TodayEntry[]; no_shows_due?: TodayEntry[] };
-// What happened to last evening's automatic WhatsApp reminder, when the candidate has not said yes or no.
-const unanswered = "WhatsApp reminder sent, no reply. Call them.";
-const reminderText: Record<string, string> = {
-  sending: unanswered, sent: unanswered, delivered: unanswered, read: "WhatsApp reminder read, no reply. Call them.",
-  replied: "They replied on WhatsApp, but not a plain YES. Read the reply.",
-  consent: "No WhatsApp reminder: they have not agreed to messages. Call them.",
-  stopped: "No WhatsApp reminder: they sent STOP. Call them.",
-  not_sent: "The WhatsApp reminder did not go. Call them.",
-};
 const joiningDay = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: callbackTimeZone });
 const todayTime = new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: callbackTimeZone });
 
@@ -899,6 +890,7 @@ function RecruiterToday({ request }: { request: Request }) {
           data.outcomes_due.length ? "bg-amber-50 ring-1 ring-amber-200" : "bg-slate-50")}
         {Boolean(data.joinings_due?.length) && section("Selected: call about joining", data.joinings_due!, "", (row) => <>
           {row.company} · {row.expected_on ? <>Joining {joiningDay.format(new Date(row.expected_on + "T12:00:00+05:30"))}</> : "No joining date yet"}
+          {row.reminder && <span className={"block text-xs " + (row.reminder === "yes" ? "font-medium text-emerald-800" : "text-amber-900")}>{reminderText[row.reminder] ?? reminderText.not_sent}</span>}
           <a className="ml-2 text-xs text-blue-700 underline" href="/crm/selected">Update</a></>, "bg-emerald-50 ring-1 ring-emerald-200")}
         {Boolean(data.no_shows_due?.length) && section("Missed the interview: call back", data.no_shows_due!, "", (row) => <>
           {row.interview_at && interviewTime.format(new Date(row.interview_at))} · {row.company}

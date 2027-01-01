@@ -147,9 +147,14 @@ In the Meta app, open WhatsApp, Configuration:
 Off until Management chooses **Start reminders**. Between 6:00 and 8:30 PM IST it sends the "Interview reminder" template for tomorrow's
 interviews, once for each interview time, with every rule above. It skips candidates who are not coming and those who got the same
 time by hand in the last 12 hours. The recruiter's Today card shows who did not answer. Bundle the job into the CRM's Netlify package,
-next to `crm-nightly-backup.mjs`:
+next to `crm-nightly-backup.mjs` (it also sends the joining reminder):
 
     esbuild scripts/crm-whatsapp/reminders.mjs --bundle --platform=node --format=esm --outfile=<package>/functions/crm-whatsapp-reminders.mjs
+
+## Automatic joining reminder
+
+It has its own **Start reminders** button and works the same way: the evening before the expected joining date, once for each date.
+The Selected page and the recruiter's Today card show a YES or that nobody answered. A YES does not confirm the joining itself.
 
 ## When a candidate replies YES
 

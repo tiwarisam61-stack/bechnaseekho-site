@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Lock, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -281,8 +281,34 @@ export function WhatsAppReplies({ request }: { request: Request }) {
   </Card>;
 }
 
-type Settings = { enabled: boolean; connected: boolean; monthly_limit: number; used: number; auto_reminder?: boolean;
-  reminders?: { sent: number; not_sent: number } };
+// What happened to the automatic WhatsApp reminder for an interview or a joining.
+const unanswered = "WhatsApp reminder sent, no reply. Call them.";
+export const reminderText: Record<string, string> = {
+  yes: "They said YES on WhatsApp.",
+  sending: unanswered, sent: unanswered, delivered: unanswered, read: "WhatsApp reminder read, no reply. Call them.",
+  replied: "They replied on WhatsApp, but not a plain YES. Read the reply.",
+  consent: "No WhatsApp reminder: they have not agreed to messages. Call them.",
+  stopped: "No WhatsApp reminder: they sent STOP. Call them.",
+  not_sent: "The WhatsApp reminder did not go. Call them.",
+};
+type Counts = { sent: number; not_sent: number };
+type Settings = { enabled: boolean; connected: boolean; monthly_limit: number; used: number; auto_reminder?: boolean; auto_joining?: boolean;
+  reminders?: Counts; joining_reminders?: Counts };
+
+function AutoReminder({ title, on, enabled, busy, counts, onChange, children }: {
+  title: string; on: boolean; enabled: boolean; busy: boolean; counts?: Counts; onChange: (on: boolean) => void; children: ReactNode;
+}) {
+  return <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm">
+    <div className="min-w-0 max-w-2xl flex-1">
+      <h3 className="font-semibold">{title}: {!on ? "off" : enabled ? "on" : "waiting, because WhatsApp is off"}</h3>
+      <p className="text-slate-600">{children}</p>
+      {counts && counts.sent + counts.not_sent > 0 &&
+        <p className="mt-1">Last 24 hours: <b className="tabular-nums">{counts.sent}</b> sent, <b className="tabular-nums">{counts.not_sent}</b> not sent.</p>}
+    </div>
+    <Button type="button" variant={on ? "outline" : "default"} disabled={busy} aria-label={(on ? "Stop: " : "Start: ") + title} onClick={() => onChange(!on)}>
+      {on ? "Stop reminders" : "Start reminders"}</Button>
+  </div>;
+}
 
 export function WhatsAppSettings({ request }: { request: Request }) {
   const [data, setData] = useState<Settings>();
@@ -307,17 +333,14 @@ export function WhatsAppSettings({ request }: { request: Request }) {
         <Button type="button" variant={data.enabled ? "outline" : "default"} disabled={busy || (!data.connected && !data.enabled)}
           onClick={() => void run({ enabled: !data.enabled })}>{data.enabled ? "Switch off" : "Switch on"}</Button>
       </form>
-      {data.auto_reminder !== undefined && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm">
-        <div className="min-w-0 max-w-2xl flex-1">
-          <h3 className="font-semibold">Automatic interview reminder: {!data.auto_reminder ? "off" : data.enabled ? "on" : "waiting, because WhatsApp is off"}</h3>
-          <p className="text-slate-600">Between 6:00 and 8:30 PM, tomorrow's interview candidates get the Interview reminder message. It goes only to
-            candidates who agreed to WhatsApp messages, and each message counts in the monthly limit.</p>
-          {data.reminders && data.reminders.sent + data.reminders.not_sent > 0 &&
-            <p className="mt-1">Last 24 hours: <b className="tabular-nums">{data.reminders.sent}</b> sent, <b className="tabular-nums">{data.reminders.not_sent}</b> not sent.</p>}
-        </div>
-        <Button type="button" variant={data.auto_reminder ? "outline" : "default"} disabled={busy} onClick={() => void run({ auto_reminder: !data.auto_reminder })}>
-          {data.auto_reminder ? "Stop reminders" : "Start reminders"}</Button>
-      </div>}
+      {data.auto_reminder !== undefined && <AutoReminder title="Automatic interview reminder" on={data.auto_reminder} enabled={data.enabled} busy={busy}
+        counts={data.reminders} onChange={(on) => void run({ auto_reminder: on })}>
+        Between 6:00 and 8:30 PM, tomorrow's interview candidates get the Interview reminder message. It goes only to
+        candidates who agreed to WhatsApp messages, and each message counts in the monthly limit.</AutoReminder>}
+      {data.auto_joining !== undefined && <AutoReminder title="Automatic joining reminder" on={data.auto_joining} enabled={data.enabled} busy={busy}
+        counts={data.joining_reminders} onChange={(on) => void run({ auto_joining: on })}>
+        Between 6:00 and 8:30 PM, selected candidates who join tomorrow get the Joining reminder message, under the same rules.
+        It needs a joining date saved on the Selected page.</AutoReminder>}
     </>}
     {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
   </Card>;

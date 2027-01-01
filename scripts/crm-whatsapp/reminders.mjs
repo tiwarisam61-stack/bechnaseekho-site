@@ -1,6 +1,6 @@
 import { sendDueReminders } from "../../src/lib/crm-whatsapp.server.ts";
 
-// Sends the WhatsApp interview reminders that are due. The database decides who gets one and only answers between
+// Sends the WhatsApp interview and joining reminders that are due. The database decides who gets one and only answers between
 // 6:00 and 8:30 PM IST; outside that time, or when Management has it off, a run does nothing.
 // It is packaged for the CRM's own Netlify site only (see docs/whatsapp-setup.md), not for the website.
 
