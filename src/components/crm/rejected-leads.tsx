@@ -256,6 +256,7 @@ function ReopenLead({ request, row, canReassign, onSave, onCancel }: {
   </form>;
 }
 
+const deleteLimit = 500;
 // Only for the Management accounts the database lists. It decides which leads can go and checks them again on delete.
 function DeleteRejected({ request, ids, onDone }: { request: Request; ids: string[]; onDone: (message: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -343,12 +344,27 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
   const [error, setError] = useState("");
   // undefined: this account cannot delete permanently.
   const [deletable, setDeletable] = useState<string[]>();
+  // Kept while moving between pages, so leads from several pages can be deleted together.
   const [chosen, setChosen] = useState<string[]>([]);
+  const [choosing, setChoosing] = useState(false);
+  useEffect(() => setChosen([]), [dates, revision]);
+  async function chooseAll() {
+    setChoosing(true);
+    setFeedback("");
+    try {
+      const result = await request<{ ids: string[]; total: number }>("phase2_rejected_delete", { ...dates, matching: true });
+      setChosen(result.ids);
+      if (result.total > result.ids.length) setFeedback(`The newest ${result.ids.length} of ${result.total} leads are selected. Delete these, then select again for the rest.`);
+    } catch (failure) {
+      setFeedback(errorText(failure));
+    } finally {
+      setChoosing(false);
+    }
+  }
   useEffect(() => {
     let active = true;
     setRows(undefined);
     setDeletable(undefined);
-    setChosen([]);
     setOpen(undefined);
     setReopening(undefined);
     setError("");
@@ -383,8 +399,13 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
     {feedback && <p role="status" className="text-sm">{feedback}</p>}
     {deletable && <div className="flex flex-wrap items-center gap-4">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!deletable.length}
-        checked={deletable.length > 0 && chosen.length === deletable.length}
-        onChange={(event) => setChosen(event.target.checked ? deletable : [])} />Select all on this page</label>
+        checked={deletable.length > 0 && deletable.every((id) => chosen.includes(id))}
+        onChange={(event) => { const on = event.target.checked; setChosen((ids) => {
+          const others = ids.filter((id) => !deletable.includes(id));
+          return on ? [...others, ...deletable].slice(0, deleteLimit) : others; }); }} />Select all on this page</label>
+      <Button type="button" variant="outline" disabled={choosing} onClick={() => void chooseAll()}>
+        {choosing ? "Selecting…" : `Select all pages (up to ${deleteLimit})`}</Button>
+      {chosen.length > 0 && <Button type="button" variant="ghost" onClick={() => setChosen([])}>Clear selection ({chosen.length})</Button>}
       <DeleteRejected request={request} ids={chosen} onDone={(text) => { setFeedback(text); setCursor([]); setRevision((value) => value + 1); }} />
     </div>}
     {error ? <p role="alert">{error}</p> : !rows ? <CrmLoader label="Loading rejected leads…" /> : !rows.length ? <p>No rejected leads found.</p> :
@@ -394,7 +415,7 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
         <div className="flex flex-wrap items-start justify-between gap-2">
           {deletable && !row.reopened_at && <input type="checkbox" className="mt-1.5" aria-label={`Select ${row.name} to delete permanently`}
             disabled={!deletable.includes(row.id)} checked={chosen.includes(row.id)}
-            onChange={(event) => { const on = event.target.checked; setChosen((ids) => on ? [...ids, row.id] : ids.filter((id) => id !== row.id)); }} />}
+            onChange={(event) => { const on = event.target.checked; setChosen((ids) => on ? [...ids, row.id].slice(0, deleteLimit) : ids.filter((id) => id !== row.id)); }} />}
           <div className="mr-auto">
             <h2 className="font-semibold">{[row.candidate_code, row.name].filter(Boolean).join(" · ")}</h2>
             <p className="text-sm">{row.reason} · {row.contact_status} · {row.restriction}</p>

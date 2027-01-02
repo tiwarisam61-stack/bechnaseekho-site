@@ -12,6 +12,7 @@ test("the listed Management account permanently deletes rejected leads, except p
       await db.exec(`create table if not exists crm.${table}(candidate_id uuid references crm.candidates)`);
     await db.exec("create table if not exists crm.referrals(referrer_id uuid,friend_id uuid)");
     await db.exec(await migration("20261227011700_local_delete_rejected_leads.sql"));
+    await db.exec(await migration("20261227011800_local_delete_up_to_500_rejected_leads.sql"));
 
     const run = (input, actor = "management") => operation(db, actor, "phase2_rejected_delete", input);
     const reject = async (name, reason = "Not interested", options) => {
@@ -38,6 +39,13 @@ test("the listed Management account permanently deletes rejected leads, except p
     assert.equal(check.allowed, true);
     assert.deepEqual(check.ids.sort(), [plain, blocked].sort());
 
+    // Selecting across pages gives the same leads, within the dates; other accounts get none.
+    const matching = await run({ matching: true, from: "", to: "" });
+    assert.equal(matching.total, 2);
+    assert.deepEqual(matching.ids.sort(), [plain, blocked].sort());
+    assert.deepEqual(await run({ matching: true, from: "2026-01-01", to: "2026-01-02" }), { allowed: true, ids: [], total: 0 });
+    await assert.rejects(run({ matching: true }, "recruiter"), { code: "42501" });
+
     // Wrong confirmation, a protected or active lead in the selection, and other people: nothing goes.
     await assert.rejects(run({ ids: [plain], confirmation: "delete" }), { code: "22023" });
     for (const other of [active, met, resume])
@@ -45,6 +53,7 @@ test("the listed Management account permanently deletes rejected leads, except p
     for (const actor of ["leader", "recruiter"]) await assert.rejects(run({ ids: [plain], confirmation: "DELETE" }, actor), { code: "42501" });
     await db.query("insert into crm.members(uid,role,team,label) values('manager2','management','North','Second')");
     assert.deepEqual(await run({ ids: [plain] }, "manager2"), { allowed: false, ids: [] });
+    assert.deepEqual(await run({ matching: true }, "manager2"), { allowed: false, ids: [], total: 0 });
     await assert.rejects(run({ ids: [plain], confirmation: "DELETE" }, "manager2"), { code: "42501" });
     for (const id of all) assert.equal(await exists(id), true);
 
@@ -57,6 +66,17 @@ test("the listed Management account permanently deletes rejected leads, except p
     for (const id of [active, met, resume]) assert.equal(await exists(id), true);
     assert.deepEqual((await db.query("select candidate_ids from crm.conflicts")).rows, [{ candidate_ids: [active] }]);
     assert.equal(await one("select count(*)::int x from crm.audit where action='permanently deleted rejected lead' and actor='management'"), 2);
+
+    // 500 at once is the most, and a larger list deletes nothing.
+    await db.query(`with c as (insert into crm.candidates(name,team,submitted_by,candidate_number,contact_status,ownership)
+      select 'Bulk '||n,'North','leader',90000+n,'Wrong Number','Released' from generate_series(1,501) n returning id)
+      insert into crm.lead_rejections(candidate_id,rejected_by,reason) select id,'management','Wrong number' from c`);
+    const many = await run({ matching: true });
+    assert.deepEqual([many.total, many.ids.length], [501, 500]);
+    const bulk = (await db.query("select candidate_id id from crm.lead_rejections r join crm.candidates c on c.id=r.candidate_id where c.name like 'Bulk %'")).rows.map((row) => row.id);
+    await assert.rejects(run({ ids: bulk, confirmation: "DELETE" }), { code: "22023" });
+    assert.deepEqual(await run({ ids: many.ids, confirmation: "DELETE" }), { state: "deleted", deleted: 500 });
+    assert.equal((await run({ matching: true })).total, 1);
 
     // The blocked number is still blocked when it comes back.
     assert.equal(await one("select exists(select 1 from crm.opt_out where kind='phone' and value=$1) x", [number]), true);
