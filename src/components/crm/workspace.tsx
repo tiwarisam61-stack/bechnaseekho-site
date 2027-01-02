@@ -31,7 +31,7 @@ import {
 import { CandidateDeviceLog, CandidateOutcomeHistory, CallingCandidateDetails, CallingDashboard, ManualCall, StagingTestNumberApproval } from "@/components/crm/calling";
 import { HiringGroups } from "@/components/crm/hiring-groups";
 import { BulkRejectLeads, CandidateName, RejectCandidateLead, RejectedLeads } from "@/components/crm/rejected-leads";
-import { callStatusFilters, callStatusLabel, LeadStatusBadge, LeadStatusCounts, leadStatuses, ListTotal, type LeadCounts } from "@/components/crm/lead-status";
+import { callStatusFilters, callStatusLabel, LeadStatusBadge, LeadStatusCounts, leadStatuses, ListTotal, rejectedStatus, type LeadCounts } from "@/components/crm/lead-status";
 import { CandidatePortalPanel } from "@/components/crm/candidate-portal";
 import { WebsiteProfile } from "@/components/crm/website-profile";
 import { DialerBrowserSignIn } from "@/components/crm/dialer-browser-sign-in";
@@ -1383,7 +1383,7 @@ function CandidateList({
   const showCounts = callingPilot && listOperation === "list";
   const counts = useLoad<LeadCounts | null>(showCounts ? request : noRequest, "phase2_lead_counts", JSON.stringify(listInput));
   const canReject = showCounts && person.role === "management";
-  function pickStatus(change: { lead_status?: string; status?: string }) {
+  function pickStatus(change: { lead_status: string; status: string }) {
     setQuery((current) => ({ ...current, ...change }));
     setFilters((current) => ({ ...current, ...change }));
     setCursor([]);
@@ -1398,7 +1398,7 @@ function CandidateList({
     : directory.groups.get(row.recruiter)?.join(", ") ?? "No hiring group";
   // Management can select any lead, because a lead that cannot be assigned can still be rejected.
   const eligible = (state.data ?? [])
-    .filter((row) => canReject || (row.restriction === "Available" && row.ownership !== "On Hold"))
+    .filter((row) => row.lead_status !== rejectedStatus && (canReject || (row.restriction === "Available" && row.ownership !== "On Hold")))
     .map((row) => row.id);
   const selectedIds = dateSelection ?? selected.filter((id) => eligible.includes(id));
   const selectedSet = new Set(selectedIds);
@@ -1446,7 +1446,7 @@ function CandidateList({
       for (;;) {
         const rows = await request<Candidate[]>(listOperation, { ...listInput, ...next });
         for (const row of rows) {
-          if (row.restriction === "Available" && row.ownership !== "On Hold") ids.add(row.id);
+          if (row.restriction === "Available" && row.ownership !== "On Hold" && row.lead_status !== rejectedStatus) ids.add(row.id);
         }
         const last = rows.at(-1);
         if (rows.length < 25 || !last) break;
@@ -1521,7 +1521,7 @@ function CandidateList({
             onChange={(e) => setQuery({ ...query, lead_status: e.target.value })}
           >
             <option value="">All lead statuses</option>
-            {leadStatuses.map((status) => <option key={status}>{status}</option>)}
+            {[...leadStatuses, ...(canReject ? [rejectedStatus] : [])].map((status) => <option key={status}>{status}</option>)}
           </select>
         )}
         <select
@@ -1633,7 +1633,8 @@ function CandidateList({
         </Button>
       </form>
       {showCounts && <LeadStatusCounts counts={counts.data ?? undefined} pending={counts.pending} error={counts.error}
-        leadStatus={filters.lead_status} callStatus={filters.status} disabled={assigning || selectingDate} onPick={pickStatus} />}
+        leadStatus={filters.lead_status} callStatus={filters.status} disabled={assigning || selectingDate}
+        showRejected={canReject} onPick={pickStatus} />}
       {canSelectDate && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" disabled={selectionDisabled || !!state.error}
@@ -1715,7 +1716,9 @@ function CandidateList({
                   )}
                   {callingPilot && <td className="whitespace-nowrap p-4 text-sm">{row.candidate_code || row.external_candidate_id || "—"}</td>}
                   <td className="p-4 font-semibold text-blue-700">
-                    <a href={"/crm/candidates/" + row.id}>{row.name}</a>
+                    {row.lead_status === rejectedStatus ? <><span className="text-slate-900">{row.name}</span>
+                      <a className="block text-xs font-normal underline" href="/crm/rejected-leads">Reopen in Rejected leads</a></> :
+                      <a href={"/crm/candidates/" + row.id}>{row.name}</a>}
                   </td>
                   {stagingHandoffs && (
                     <td className="whitespace-nowrap p-4 tabular-nums">
@@ -1729,7 +1732,7 @@ function CandidateList({
                       <td className="p-4 break-all">{row.mail_ids?.join(" · ") || "—"}</td>
                       <td className="p-4">{row.experience || "—"}</td>
                       <td className="p-4">{row.skills || "—"}</td>
-                      <td className="p-4"><LeadResumeLink request={request} row={row} /></td>
+                      <td className="p-4">{row.lead_status === rejectedStatus ? "—" : <LeadResumeLink request={request} row={row} />}</td>
                     </>
                   )}
                   {person.role === "management" && <td className="whitespace-nowrap p-4">
