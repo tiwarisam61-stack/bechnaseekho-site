@@ -256,6 +256,45 @@ function ReopenLead({ request, row, canReassign, onSave, onCancel }: {
   </form>;
 }
 
+// Only for the Management accounts the database lists. It decides which leads can go and checks them again on delete.
+function DeleteRejected({ request, ids, onDone }: { request: Request; ids: string[]; onDone: (message: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { setOpen(false); setTyped(""); setError(""); }, [ids]);
+  const count = `${ids.length} ${ids.length === 1 ? "lead" : "leads"}`;
+  async function remove(event: FormEvent) {
+    event.preventDefault();
+    if (busy || typed !== "DELETE") return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<{ state: string; deleted: number }>("phase2_rejected_delete", { ids, confirmation: "DELETE" });
+      onDone(result.state === "deleted" ? `${result.deleted} ${result.deleted === 1 ? "lead was" : "leads were"} permanently deleted.` :
+        "Nothing was deleted, because one of these leads has changed. Select them again.");
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!open) return <Button type="button" variant="destructive" disabled={!ids.length} onClick={() => setOpen(true)}>
+    {ids.length ? `Delete permanently (${ids.length})` : "Delete permanently"}</Button>;
+  return <form className="grid w-full gap-3 rounded-lg border border-red-300 bg-red-50 p-4" onSubmit={(event) => void remove(event)}>
+    <p className="font-semibold text-red-900">Permanently delete {count}?</p>
+    <p className="text-sm text-red-900">The name, number, comments and call history are removed and cannot be brought back in the CRM. Past call totals will also go down.
+      Do Not Call numbers stay blocked. Any other number becomes a new lead if it is imported again.</p>
+    <label className="grid gap-1 text-sm">Type DELETE to confirm
+      <Input className="max-w-xs bg-white" autoFocus autoComplete="off" value={typed} disabled={busy} onChange={(event) => setTyped(event.target.value)} /></label>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    <div className="flex gap-2">
+      <Button type="submit" variant="destructive" disabled={busy || typed !== "DELETE"}>{busy ? "Deleting…" : `Delete ${count}`}</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+    </div>
+  </form>;
+}
+
 type RejectedExport = { total: number; rows: {
   candidate_code: string | null; name: string; mobile: string | null; email: string | null; city: string | null; reason: string;
   note: string | null; contact_status: string; restriction: string; recruiter: string | null; rejected_by: string; rejected_at: string;
@@ -302,17 +341,28 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
   const [revision, setRevision] = useState(0);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+  // undefined: this account cannot delete permanently.
+  const [deletable, setDeletable] = useState<string[]>();
+  const [chosen, setChosen] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
     setRows(undefined);
+    setDeletable(undefined);
+    setChosen([]);
     setOpen(undefined);
     setReopening(undefined);
     setError("");
     void request<RejectedLead[]>("rejected_leads", { ...dates, ...cursor.at(-1) }).then(
-      (data) => { if (active) setRows(data); }, (failure) => { if (active) setError(errorText(failure)); },
+      (data) => {
+        if (!active) return;
+        setRows(data);
+        const ids = [...new Set(data.filter((row) => !row.reopened_at).map((row) => row.id))];
+        if (canReassign && ids.length) void request<{ allowed: boolean; ids: string[] }>("phase2_rejected_delete", { ids }).then(
+          (result) => { if (active && result.allowed) setDeletable(result.ids); }, () => undefined);
+      }, (failure) => { if (active) setError(errorText(failure)); },
     );
     return () => { active = false; };
-  }, [cursor, dates, request, revision]);
+  }, [canReassign, cursor, dates, request, revision]);
   return <section className="grid gap-4">
     <h1 className="text-3xl font-bold">Rejected leads</h1>
     <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
@@ -331,15 +381,26 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
     </form>
     <ListTotal request={request} list="rejected_leads" filters={dates} noun="rejected lead" revision={revision} />
     {feedback && <p role="status" className="text-sm">{feedback}</p>}
+    {deletable && <div className="flex flex-wrap items-center gap-4">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!deletable.length}
+        checked={deletable.length > 0 && chosen.length === deletable.length}
+        onChange={(event) => setChosen(event.target.checked ? deletable : [])} />Select all on this page</label>
+      <DeleteRejected request={request} ids={chosen} onDone={(text) => { setFeedback(text); setCursor([]); setRevision((value) => value + 1); }} />
+    </div>}
     {error ? <p role="alert">{error}</p> : !rows ? <CrmLoader label="Loading rejected leads…" /> : !rows.length ? <p>No rejected leads found.</p> :
       <ul className="grid gap-3">{rows.map((row) => {
         const key = row.id + row.rejected_at;
         return <li key={key}><Card className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          {deletable && !row.reopened_at && <input type="checkbox" className="mt-1.5" aria-label={`Select ${row.name} to delete permanently`}
+            disabled={!deletable.includes(row.id)} checked={chosen.includes(row.id)}
+            onChange={(event) => { const on = event.target.checked; setChosen((ids) => on ? [...ids, row.id] : ids.filter((id) => id !== row.id)); }} />}
+          <div className="mr-auto">
             <h2 className="font-semibold">{[row.candidate_code, row.name].filter(Boolean).join(" · ")}</h2>
             <p className="text-sm">{row.reason} · {row.contact_status} · {row.restriction}</p>
             <p className="text-xs text-slate-600">{row.rejected_by} · {formatTime.format(new Date(row.rejected_at))} IST</p>
+            {deletable && !row.reopened_at && !deletable.includes(row.id) && <p className="mt-1 text-xs text-slate-600">
+              Cannot be deleted permanently: it has an interview, joining, resume, website record, WhatsApp message or referral.</p>}
             {row.reopened_at && <p className="mt-1 text-xs text-emerald-800">Reopened by {row.reopened_by}
               {" · "}{formatTime.format(new Date(row.reopened_at))} IST · {row.reassigned_to ?? "Unassigned"}</p>}
           </div>
