@@ -103,11 +103,17 @@ export function BulkRejectLeads({ request, ids, disabled, onPending, onComplete 
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(0);
+  useEffect(() => setTyped(""), [ids.length]);
+  // Leads are reopened one by one, so a large rejection asks for one more confirmation.
+  const ready = Boolean(reason) && (ids.length <= 100 || typed === "REJECT");
   const count = `${ids.length} lead${ids.length === 1 ? "" : "s"}`;
   async function reject(event: FormEvent) {
     event.preventDefault();
-    if (!reason || busy) return;
+    if (!ready || busy) return;
+    setDone(0);
     setBusy(true);
     onPending(true);
     const total = { rejected: 0, busy: 0, blocked: 0 };
@@ -121,6 +127,7 @@ export function BulkRejectLeads({ request, ids, disabled, onPending, onComplete 
         total.busy += result.busy;
         total.blocked += result.blocked;
         processed += batch.length;
+        setDone(processed);
       }
     } catch (error) {
       failure = ` · Unconfirmed: ${ids.length - processed}. ${errorText(error)}`;
@@ -147,8 +154,11 @@ export function BulkRejectLeads({ request, ids, disabled, onPending, onComplete 
           onChange={(event) => setNote(event.target.value)} />
       </label>
       {(reason === "Do not call" || reason === "DND number") && <p className="text-xs text-red-800">This also applies Do Not Call to the saved contact details of every selected candidate.</p>}
+      {ids.length > 100 && <label className="grid gap-1 text-sm">Type REJECT to confirm {count}. They can only be reopened one by one.
+        <Input className="max-w-xs bg-white" autoComplete="off" value={typed} disabled={busy} onChange={(event) => setTyped(event.target.value)} /></label>}
+      {busy && ids.length > 25 && <p role="status" className="text-sm">Keep this page open until it finishes.</p>}
       <div className="flex gap-2">
-        <Button type="submit" variant="destructive" size="sm" disabled={!reason || busy}>{busy ? "Rejecting…" : `Reject ${count}`}</Button>
+        <Button type="submit" variant="destructive" size="sm" disabled={!ready || busy}>{busy ? (ids.length > 25 ? `Rejecting… ${done} of ${ids.length}` : "Rejecting…") : `Reject ${count}`}</Button>
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
       </div>
     </form>

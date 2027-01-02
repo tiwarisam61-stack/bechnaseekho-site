@@ -1400,7 +1400,8 @@ function CandidateList({
   const eligible = (state.data ?? [])
     .filter((row) => row.lead_status !== rejectedStatus && (canReject || (row.restriction === "Available" && row.ownership !== "On Hold")))
     .map((row) => row.id);
-  const selectedIds = dateSelection ?? selected.filter((id) => eligible.includes(id));
+  // Kept while moving between pages, so leads from several pages can be handled together.
+  const selectedIds = dateSelection ?? selected;
   const selectedSet = new Set(selectedIds);
   const allSelected = eligible.length > 0 && eligible.every((id) => selectedSet.has(id));
   const selectionDisabled = state.pending || assigning || selectingDate;
@@ -1434,6 +1435,23 @@ function CandidateList({
       setExporting(rows.length > limit ? `Exported the first ${limit} leads. Narrow the filters to export the rest.` : `Exported ${shown.length} leads.`);
     } catch (reason) {
       setExporting(errorText(reason));
+    }
+  }
+
+  // The newest leads matching the applied filters: a number, or "" for every one.
+  async function selectMany(count: string) {
+    setSelectingDate(true);
+    setAssignmentResult("");
+    try {
+      const result = await request<{ ids: string[]; total: number }>("phase2_select_leads", { ...listInput, count });
+      setDateSelection(null);
+      setSelected(result.ids);
+      if (!result.ids.length) setAssignmentResult("No leads that can be selected match the applied filters.");
+      else if (result.ids.length < Number(count)) setAssignmentResult(`Only ${result.total} leads match the applied filters. All of them are selected.`);
+    } catch (reason) {
+      setAssignmentResult(errorText(reason));
+    } finally {
+      setSelectingDate(false);
     }
   }
 
@@ -1635,6 +1653,19 @@ function CandidateList({
       {showCounts && <LeadStatusCounts counts={counts.data ?? undefined} pending={counts.pending} error={counts.error}
         leadStatus={filters.lead_status} callStatus={filters.status} disabled={assigning || selectingDate}
         showRejected={canReject} onPick={pickStatus} />}
+      {bulkRole && showCounts && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <select className={selectStyle} aria-label="Select many leads" value="" disabled={selectionDisabled || !!state.error || !state.data?.length}
+            onChange={(event) => void selectMany(event.target.value === "all" ? "" : event.target.value)}>
+            <option value="" disabled>{selectingDate ? "Selecting…" : "Select leads"}</option>
+            {[50, 100, 150, 200, 500].map((count) => <option key={count} value={count}>Newest {count}</option>)}
+            <option value="all">All leads</option>
+          </select>
+          {selectedIds.length > 0 && <Button type="button" variant="ghost" disabled={selectionDisabled}
+            onClick={() => { setSelected([]); setDateSelection(null); }}>Clear selection ({selectedIds.length})</Button>}
+          <span className="text-sm text-slate-600">Filters you have applied are followed.</span>
+        </div>
+      )}
       {canSelectDate && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" disabled={selectionDisabled || !!state.error}
@@ -1685,7 +1716,10 @@ function CandidateList({
                   <th className="p-4" scope="col">
                     <input type="checkbox" checked={allSelected} disabled={selectionDisabled || dateSelection !== null || !eligible.length}
                       aria-label="Select all eligible leads on this page"
-                      onChange={(event) => setSelected(event.target.checked ? eligible : [])} />
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setSelected((current) => [...current.filter((id) => !eligible.includes(id)), ...(checked ? eligible : [])]);
+                      }} />
                   </th>
                 )}
                 {[
@@ -1764,7 +1798,7 @@ function CandidateList({
         <Button
           variant="outline"
           disabled={!cursor.length || selectionDisabled}
-          onClick={() => { setSelected([]); setCursor(cursor.slice(0, -1)); }}
+          onClick={() => setCursor(cursor.slice(0, -1))}
         >
           Previous
         </Button>
@@ -1773,10 +1807,7 @@ function CandidateList({
           disabled={state.data?.length !== 25 || selectionDisabled}
           onClick={() => {
             const last = state.data?.at(-1);
-            if (last) {
-              setSelected([]);
-              setCursor([...cursor, { after: last.created_at, after_id: last.id }]);
-            }
+            if (last) setCursor([...cursor, { after: last.created_at, after_id: last.id }]);
           }}
         >
           Next
@@ -1820,6 +1851,7 @@ function BulkLeadAssignment({ request, role, ids, acrossPages, onPending, onComp
   const title = destinationType === "leader" ? "Team Leader" : "Recruiter";
   const destinations = useLoad<Recruiter[]>(request, direct ? "direct_recruiters" : founder ? "team_leaders" : "recruiters");
   const [pending, setPending] = useState(false);
+  const [done, setDone] = useState(0);
   const [error, setError] = useState("");
 
   async function assign(event: FormEvent<HTMLFormElement>) {
@@ -1830,6 +1862,7 @@ function BulkLeadAssignment({ request, role, ids, acrossPages, onPending, onComp
     setError("");
     const total = { assigned: 0, unchanged: 0, blocked: 0 };
     let processed = 0;
+    setDone(0);
     try {
       while (processed < ids.length) {
         const batch = ids.slice(processed, processed + 25);
@@ -1843,10 +1876,11 @@ function BulkLeadAssignment({ request, role, ids, acrossPages, onPending, onComp
         total.unchanged += result.unchanged;
         total.blocked += result.blocked;
         processed += batch.length;
+        setDone(processed);
       }
       onComplete(total);
     } catch (reason) {
-      if (acrossPages) onComplete({ ...total, interrupted: errorText(reason), remaining: ids.length - processed });
+      if (acrossPages || processed) onComplete({ ...total, interrupted: errorText(reason), remaining: ids.length - processed });
       else setError(errorText(reason));
     } finally {
       setPending(false);
@@ -1869,9 +1903,10 @@ function BulkLeadAssignment({ request, role, ids, acrossPages, onPending, onComp
           <input type="checkbox" name="reassign" disabled={pending} /> Replace existing assignments
         </label>}
         <Button type="submit" disabled={pending || destinations.pending || !destinations.data?.length}>
-          {pending ? "Assigning…" : `Assign to ${title}`}
+          {pending ? (ids.length > 25 ? `Assigning… ${done} of ${ids.length}` : "Assigning…") : `Assign to ${title}`}
         </Button>
       </form>
+      {pending && ids.length > 25 && <p className="mt-2 text-sm" role="status">Keep this page open until it finishes.</p>}
       {destinations.error && message(destinations.error)}
       {!destinations.pending && !destinations.error && !destinations.data?.length && message(`No eligible ${title.toLowerCase()} is available.`)}
       {error && <p className="mt-2 text-sm text-red-700" role="alert">{error}</p>}
