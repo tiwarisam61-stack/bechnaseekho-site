@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { CrmLoader } from "@/components/crm/crm-loader";
 import { ListTotal } from "@/components/crm/lead-status";
+import { downloadCsv } from "@/components/crm/management-insights";
 import type { crmRequest } from "@/lib/crm-api";
 import { callbackBookingWindow } from "@/lib/crm-callback";
 
@@ -255,6 +256,43 @@ function ReopenLead({ request, row, canReassign, onSave, onCancel }: {
   </form>;
 }
 
+type RejectedExport = { total: number; rows: {
+  candidate_code: string | null; name: string; mobile: string | null; email: string | null; city: string | null; reason: string;
+  note: string | null; contact_status: string; restriction: string; recruiter: string | null; rejected_by: string; rejected_at: string;
+  reopened_by: string | null; reopened_at: string | null; reassigned_to: string | null;
+}[] };
+
+// Management only: every rejected lead matching the applied dates and status. The database records each export.
+function ExportRejected({ request, filters }: { request: Request; filters: { from: string; to: string; status: string } }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => setMessage(""), [filters]);
+  async function download() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const { total, rows } = await request<RejectedExport>("phase2_rejected_export", filters);
+      if (!rows.length) { setMessage("No rejected leads to export."); return; }
+      const time = (value: string | null) => value ? formatTime.format(new Date(value)) : "";
+      downloadCsv(`rejected-leads-${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date())}.csv`,
+        ["Candidate ID", "Name", "Mobile", "Email", "City", "Reason", "Note", "Call status", "Restriction", "Recruiter",
+          "Rejected by", "Rejected on (IST)", "Reopened by", "Reopened on (IST)", "Given to"],
+        rows.map((row) => [row.candidate_code ?? "", row.name, row.mobile ?? "", row.email ?? "", row.city ?? "", row.reason, row.note ?? "",
+          row.contact_status, row.restriction, row.recruiter ?? "", row.rejected_by, time(row.rejected_at), row.reopened_by ?? "",
+          time(row.reopened_at), row.reassigned_to ?? ""]));
+      setMessage(total > rows.length ? `Exported the newest ${rows.length} of ${total}. Choose dates to export the rest.` : `Exported ${rows.length} rejected leads.`);
+    } catch (failure) {
+      setMessage(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    <Button type="button" variant="outline" disabled={busy} onClick={() => void download()}>{busy ? "Exporting…" : "Export to Excel"}</Button>
+    {message && <p role="status" className="self-center text-sm">{message}</p>}
+  </>;
+}
+
 export function RejectedLeads({ request, canReassign }: { request: Request; canReassign: boolean }) {
   const [dates, setDates] = useState({ from: "", to: "", status: "" });
   const [cursor, setCursor] = useState<{ before: string; before_id: string }[]>([]);
@@ -289,6 +327,7 @@ export function RejectedLeads({ request, canReassign }: { request: Request; canR
         <option value="">All rejection history</option><option value="rejected">Pending reopen</option>
       </select></label>
       <Button type="submit">Apply dates</Button>
+      {canReassign && <ExportRejected request={request} filters={dates} />}
     </form>
     <ListTotal request={request} list="rejected_leads" filters={dates} noun="rejected lead" revision={revision} />
     {feedback && <p role="status" className="text-sm">{feedback}</p>}
